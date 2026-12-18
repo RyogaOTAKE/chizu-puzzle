@@ -65,7 +65,7 @@ WORLD_ONLY = {"RUS"}
 
 # セット: (ファイル名, タイトル, 投影法, 簡略化の間隔[m], 背景の陸地を出すか)
 COUNTRY_SETS = [
-    ("world", "世界全体", "+proj=natearth +lon_0=11", 9000, False),
+    ("world", "世界全体", "+proj=natearth +lon_0=0", 9000, False),
     ("asia_east", "東アジア・東南アジア", "+proj=lcc +lat_1=10 +lat_2=40 +lon_0=115", 3500, True),
     ("asia_west", "南アジア・中央アジア・西アジア", "+proj=lcc +lat_1=15 +lat_2=40 +lon_0=60", 3500, True),
     ("europe", "ヨーロッパ", "+proj=lcc +lat_1=40 +lat_2=60 +lon_0=15", 2500, True),
@@ -139,18 +139,37 @@ def bbox_gap_deg(a, b) -> float:
     return math.hypot(dx, dy)
 
 
-def split_far(polys: list, min_gap: float) -> tuple[list, list]:
-    """本土(最大の多角形)の近くにあるものと、遠いものに分ける"""
+def split_far(polys: list, min_gap: float, chain: bool = False,
+              keep_ratio: float | None = None) -> tuple[list, list]:
+    """本土(最大の多角形)の近くにあるものと、遠いものに分ける。
+
+    chain: 近くの島から近くの島へと鎖のようにつながっていれば残す(インドネシアやフィリピンの島々)
+    keep_ratio: 本土の面積のこの割合以上ある陸地は、遠くても残す(マレーシアの半島側とボルネオ側)
+    """
     polys = sorted(polys, key=poly_area_km2, reverse=True)
     main_bb = bbox_lonlat(polys[0])
+    main_area = poly_area_km2(polys[0])
     diag = math.hypot(main_bb[2] - main_bb[0], main_bb[3] - main_bb[1])
-    near, far = [polys[0]], []
+    near, rest = [polys[0]], []
     for p in polys[1:]:
-        if bbox_gap_deg(bbox_lonlat(p), main_bb) <= max(0.25 * diag, min_gap):
+        big = keep_ratio is not None and poly_area_km2(p) >= keep_ratio * main_area
+        if big or bbox_gap_deg(bbox_lonlat(p), main_bb) <= max(0.25 * diag, min_gap):
             near.append(p)
         else:
-            far.append(p)
-    return near, far
+            rest.append(p)
+    if chain:
+        kept_bbs = [bbox_lonlat(p) for p in near]
+        changed = True
+        while changed:
+            changed = False
+            for p in list(rest):
+                bb = bbox_lonlat(p)
+                if any(bbox_gap_deg(bb, k) <= min_gap for k in kept_bbs):
+                    near.append(p)
+                    rest.remove(p)
+                    kept_bbs.append(bb)
+                    changed = True
+    return near, rest
 
 
 def run_mapshaper(args: list[str]) -> None:
@@ -299,18 +318,24 @@ def country_features() -> list[dict]:
             e["sub"] = p["SUBREGION"]
     feats = []
     for pid, e in by_pid.items():
-        near, far = split_far(e["polys"], min_gap=2.0)
+        # 飛び地として別ピースにするものは、残す判定より先に取り分ける
+        polys = e["polys"]
+        exclaves = []
+        if pid in EXCLAVE_NAMES:
+            _near, _far = split_far(polys, min_gap=2.0)
+            main_area = poly_area_km2(_near[0])
+            exclaves = [p for p in _far if poly_area_km2(p) > 0.05 * main_area]
+            polys = [p for p in polys if p not in exclaves]
+        near, far = split_far(polys, min_gap=2.0, chain=True, keep_ratio=0.1)
         if sum(poly_area_km2(p) for p in near) < MIN_COUNTRY_KM2:
             print(f"  skip (small): {e['name']}", file=sys.stderr)
             continue
         set_ = None if pid in WORLD_ONLY else SUBREGION_TO_SET.get(e["sub"])
         for poly in near:
             feats.append(_feat(pid, e["name"], set_, poly))
-        main_area = poly_area_km2(near[0])
-        for poly in far:
-            if pid in EXCLAVE_NAMES and poly_area_km2(poly) > 0.05 * main_area:
-                name, s = EXCLAVE_NAMES[pid]
-                feats.append(_feat(pid + "_X", name, s, poly))
+        for poly in exclaves:
+            name, s = EXCLAVE_NAMES[pid]
+            feats.append(_feat(pid + "_X", name, s, poly))
     return feats
 
 
