@@ -34,7 +34,7 @@
   .opts { display: flex; flex-direction: column; gap: 10px; background: var(--card);
     border: 1px solid var(--line); border-radius: 12px; padding: 12px; }
   .seg { display: flex; gap: 6px; }
-  .seg button { flex: 1; padding: 8px 4px; border-radius: 8px; border: 1px solid var(--line);
+  .seg button { flex: 1; padding: 8px 2px; white-space: nowrap; border-radius: 8px; border: 1px solid var(--line);
     background: transparent; cursor: pointer; font-size: 0.9rem; }
   .seg button[aria-pressed="true"] { background: var(--accent); color: #fff; border-color: var(--accent); }
   .opt-label { font-size: 0.8rem; color: var(--muted); }
@@ -118,6 +118,7 @@
       <button data-level="easy">かんたん</button>
       <button data-level="normal">ふつう</button>
       <button data-level="hard">むずかしい</button>
+      <button data-level="oni">最難関</button>
     </div>
     <p class="opt-help" id="level-help"></p>
     <label class="check"><input type="checkbox" id="show-names"> ピースに名前を出す</label>
@@ -194,7 +195,13 @@ const LEVELS = {
   easy: { name: 'かんたん', help: '境目の線が見えます。線に合わせて置きます。' },
   normal: { name: 'ふつう', help: '陸の形だけが見えます。境目は自分で思い出します。' },
   hard: { name: 'むずかしい', help: '何もない海に、最初の1枚から隣どうしをくっつけていきます。' },
+  oni: { name: '最難関', help: 'むずかしい+ピースがばらばらの向きに回っています。カードをタップすると45°ずつ回ります。向きも合わないとはまりません。' },
 };
+const ROT_STEP = 45;
+// 手がかりなし(最初の1枚から隣をつなぐ)のむずかしさ
+const isBlind = () => level === 'hard' || level === 'oni';
+// 中心(外接矩形の中央)
+const center = (p) => [p.b[0] + p.b[2] / 2, p.b[1] + p.b[3] / 2];
 const COUNTS = { jp: 47, 'jp-hokkaido_tohoku': 7, 'jp-kanto': 7, 'jp-chubu': 9, 'jp-kinki': 7,
   'jp-chugoku_shikoku': 9, 'jp-kyushu_okinawa': 8 };
 const COLORS = ['#e9a86b', '#8fc0a9', '#e6c95c', '#a7a3d6', '#e58f8f', '#7fb3d5', '#c7b08b'];
@@ -279,7 +286,11 @@ async function startGame(set) {
     const p = data.pieces[i];
     return { ...p, n: p.n.filter((j) => pos.has(j)).map((j) => pos.get(j)) };
   });
-  pieces.forEach((p, k) => { p.k = k; p.island = p.n.length === 0; p.placed = false; p.miss = 0; });
+  pieces.forEach((p, k) => {
+    p.k = k; p.island = p.n.length === 0; p.placed = false; p.miss = 0;
+    // 最難関: 正しい向き(0°)以外のどれかに回しておく
+    p.rot = level === 'oni' ? ROT_STEP * (1 + Math.floor(Math.random() * (360 / ROT_STEP - 1))) : 0;
+  });
   // 隣と違う色になるように塗り分ける(大きい順に貪欲)
   const order = [...pieces].sort((a, b) => b.b[2] * b.b[3] - a.b[2] * a.b[3]);
   for (const p of order) {
@@ -305,9 +316,10 @@ async function startGame(set) {
   setView(home);
   setView(startView(home));
   drawBoard();
-  // むずかしい: 一番大きいピースを最初から置いておき、そこから隣をつないでいく
-  if (level === 'hard') {
+  // むずかしい・最難関: 一番大きいピースを最初から置いておき、そこから隣をつないでいく
+  if (isBlind()) {
     const anchor = order[0];
+    anchor.rot = 0;
     place(anchor, false);
     const c = anchor.c;
     el('circle', { cx: c[0], cy: c[1], r: Math.hypot(anchor.b[2], anchor.b[3]) * 0.45, class: 'anchor-mark' }, $('layer-hint'));
@@ -321,7 +333,7 @@ async function startGame(set) {
 function drawBoard() {
   for (const id of ['layer-bg', 'layer-ghost', 'layer-placed', 'layer-hint', 'layer-label', 'layer-drag']) clear(id);
   const bg = $('layer-bg'), ghost = $('layer-ghost');
-  if (level !== 'hard' && G.data.bg) el('path', { d: G.data.bg, class: 'bg', 'fill-rule': 'evenodd' }, bg);
+  if (!isBlind() && G.data.bg) el('path', { d: G.data.bg, class: 'bg', 'fill-rule': 'evenodd' }, bg);
   if (level === 'normal') {
     for (const p of G.pieces) el('path', { d: p.d, class: 'ghost-fill', 'fill-rule': 'evenodd' }, ghost);
   } else if (level === 'easy') {
@@ -339,11 +351,18 @@ function buildTray() {
     const card = document.createElement('div');
     card.className = 'card';
     card.dataset.k = p.k;
-    const pad = Math.max(p.b[2], p.b[3]) * 0.08;
-    const s = el('svg', { viewBox: `${p.b[0] - pad} ${p.b[1] - pad} ${p.b[2] + 2 * pad} ${p.b[3] + 2 * pad}`,
-      preserveAspectRatio: 'xMidYMid meet' }, card);
-    el('path', { d: p.d, fill: COLORS[p.color], stroke: '#2c2a26', 'stroke-width': 1, 'fill-rule': 'evenodd',
-      'vector-effect': 'non-scaling-stroke' }, s);
+    let vb;
+    if (level === 'oni') {
+      // どの向きに回してもはみ出さないよう、中心から対角線ぶんの正方形にする
+      const [cx, cy] = center(p), r = Math.hypot(p.b[2], p.b[3]) / 2 * 1.06;
+      vb = `${cx - r} ${cy - r} ${2 * r} ${2 * r}`;
+    } else {
+      const pad = Math.max(p.b[2], p.b[3]) * 0.08;
+      vb = `${p.b[0] - pad} ${p.b[1] - pad} ${p.b[2] + 2 * pad} ${p.b[3] + 2 * pad}`;
+    }
+    const s = el('svg', { viewBox: vb, preserveAspectRatio: 'xMidYMid meet' }, card);
+    p.cardPath = el('path', { d: p.d, fill: COLORS[p.color], stroke: '#2c2a26', 'stroke-width': 1, 'fill-rule': 'evenodd',
+      'vector-effect': 'non-scaling-stroke', transform: rotAttr(p) }, s);
     const name = document.createElement('span');
     name.textContent = showNames ? p.name : '？';
     card.appendChild(name);
@@ -354,8 +373,17 @@ function buildTray() {
   if (!rest.length) tray.innerHTML = '';
   const hint = document.createElement('div');
   hint.id = 'tray-hint';
-  hint.textContent = 'ピースを上に引っぱって置こう';
+  hint.textContent = level === 'oni' ? 'タップで回す・上に引っぱって置く' : 'ピースを上に引っぱって置こう';
   tray.prepend(hint);
+}
+
+function rotAttr(p) {
+  const [cx, cy] = center(p);
+  return `rotate(${p.rot} ${cx} ${cy})`;
+}
+function rotateCard(p) {
+  p.rot = (p.rot + ROT_STEP) % 360;
+  p.cardPath.setAttribute('transform', rotAttr(p));
 }
 
 function updateStats() {
@@ -452,7 +480,13 @@ function cardDown(e, p, card) {
     }
     moveDrag(ev);
   };
-  const up = (ev) => { if (ev.pointerId !== start.id) return; cleanup(); if (drag) endDrag(ev); };
+  const up = (ev) => {
+    if (ev.pointerId !== start.id) return;
+    cleanup();
+    if (drag) endDrag(ev);
+    // 動かさずに離した = タップ。最難関ではピースを回す
+    else if (ev.type === 'pointerup' && level === 'oni' && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) rotateCard(p);
+  };
   const cleanup = () => {
     window.removeEventListener('pointermove', move);
     window.removeEventListener('pointerup', up);
@@ -467,8 +501,9 @@ function beginDrag(p, card, ev) {
   card.classList.add('lifted');
   const layer = clear('layer-drag');
   const g = el('g', {}, layer);
-  el('path', { d: p.d, fill: COLORS[p.color], class: 'dragging', 'fill-rule': 'evenodd' }, g);
-  const halo = el('circle', { cx: p.c[0], cy: p.c[1], r: 1, class: 'halo' }, g);
+  el('path', { d: p.d, fill: COLORS[p.color], class: 'dragging', 'fill-rule': 'evenodd', transform: rotAttr(p) }, g);
+  const [hx, hy] = center(p);
+  const halo = el('circle', { cx: hx, cy: hy, r: 1, class: 'halo' }, g);
   drag = { p, card, g, halo, tx: 0, ty: 0 };
 }
 
@@ -476,7 +511,7 @@ function moveDrag(ev) {
   const s = scale();
   const at = toData(ev.clientX, ev.clientY - LIFT_PX);
   // ピースの中心(外接矩形の中央)を指の上に合わせる
-  const cx = drag.p.b[0] + drag.p.b[2] / 2, cy = drag.p.b[1] + drag.p.b[3] / 2;
+  const [cx, cy] = center(drag.p);
   drag.tx = at.x - cx; drag.ty = at.y - cy;
   drag.g.setAttribute('transform', `translate(${drag.tx} ${drag.ty})`);
   // 小さすぎて見えないピースは輪で居場所を示す
@@ -500,13 +535,15 @@ function endDrag(ev) {
   drag = null;
   card.classList.remove('lifted');
   if (overTray) return;   // 一覧に戻しただけ。ミスにしない
-  if (offPx <= tolerancePx(p)) {
+  const posOk = offPx <= tolerancePx(p);
+  if (posOk && p.rot === 0) {
     place(p, true);
     return;
   }
   G.miss++; p.miss++;
   card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
-  if (p.miss >= 3) showHint(p);
+  if (posOk) toast('場所はあってる！ 向きがちがう');   // 向きのミスは場所のヒントを出さない
+  else if (p.miss >= 3) showHint(p);
   else toast(p.island ? 'もう少し近くに' : 'そこじゃないみたい');
 }
 
