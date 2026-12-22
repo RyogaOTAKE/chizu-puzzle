@@ -58,12 +58,26 @@
     background: rgba(44, 42, 38, 0.85); color: #fff; padding: 6px 14px; border-radius: 20px;
     font-size: 0.9rem; pointer-events: none; opacity: 0; transition: opacity .2s; white-space: nowrap; }
   #toast.show { opacity: 1; }
-  #tray { height: calc(118px + env(safe-area-inset-bottom)); padding-bottom: env(safe-area-inset-bottom);
-    display: flex; gap: 8px; overflow-x: auto; overflow-y: hidden; padding-left: 8px; padding-right: 8px;
-    align-items: center; background: var(--bg); border-top: 1px solid var(--line);
-    touch-action: pan-x; scrollbar-width: none; }
+  /* ピース置き場。#tray-space が1段ぶんの場所を取り、広げたぶんは地図の上に重なる(地図の大きさは変えない) */
+  #tray-space { --row-h: 118px; position: relative; flex: 0 0 auto;
+    height: calc(28px + var(--row-h) + env(safe-area-inset-bottom)); }
+  #tray-wrap { --h: var(--row-h); position: absolute; left: 0; right: 0; bottom: 0; display: flex; flex-direction: column;
+    height: calc(28px + var(--h) + env(safe-area-inset-bottom)); background: var(--bg);
+    border-top: 1px solid var(--line); transition: height .2s ease-out, transform .2s ease-out; }
+  #tray-wrap.sizing { transition: none; }
+  #tray-wrap.open { border-radius: 14px 14px 0 0; box-shadow: 0 -4px 16px rgba(0,0,0,.12); }
+  /* ピースを運んでいる間は1段ぶんだけ残して下に引っこめ、地図を見せる */
+  #tray-wrap.peek { transform: translateY(calc(var(--h) - var(--row-h))); }
+  #tray-handle { flex: 0 0 28px; border: 0; background: none; padding: 0; cursor: ns-resize; touch-action: none;
+    display: flex; align-items: center; justify-content: center; gap: 8px; color: var(--muted); font-size: 0.72rem; }
+  #tray-handle::before { content: ''; width: 40px; height: 4px; border-radius: 2px; background: var(--ghost); }
+  #tray-handle:disabled { visibility: hidden; }
+  #tray { flex: 1; min-height: 0; padding: 9px 8px calc(9px + env(safe-area-inset-bottom));
+    display: grid; grid-auto-flow: column; grid-template-rows: repeat(var(--rows, 1), 100px);
+    grid-auto-columns: max-content; gap: 8px; align-content: start; justify-content: start; align-items: center;
+    overflow-x: auto; overflow-y: hidden; touch-action: pan-x; scrollbar-width: none; }
   #tray::-webkit-scrollbar { display: none; }
-  .card { flex: 0 0 auto; width: 84px; height: 100px; border-radius: 10px; background: var(--card);
+  .card { width: 84px; height: 100px; border-radius: 10px; background: var(--card);
     border: 1px solid var(--line); display: flex; flex-direction: column; align-items: center;
     justify-content: center; gap: 2px; padding: 4px; user-select: none; cursor: grab; }
   .card svg { width: 72px; height: 64px; pointer-events: none; }
@@ -74,6 +88,7 @@
   @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) }
     75% { transform: translateX(6px) } }
   #tray-hint { color: var(--muted); font-size: 0.8rem; padding: 0 8px; white-space: nowrap; }
+  #tray-wrap.open #tray-hint { display: none; }
 
   /* 地図の中の描きもの(線の太さはズームに関係なく一定) */
   .bg { fill: #e6dfcf; }
@@ -146,7 +161,12 @@
     </svg>
     <div id="toast"></div>
   </div>
-  <div id="tray"></div>
+  <div id="tray-space">
+    <div id="tray-wrap">
+      <button id="tray-handle" aria-expanded="false" aria-controls="tray">ひろげる</button>
+      <div id="tray"></div>
+    </div>
+  </div>
 </section>
 
 <div id="done" hidden>
@@ -311,7 +331,7 @@ async function startGame(set) {
   G = { set, data, pieces, home, view: { ...home }, placedCount: 0, miss: 0, start: Date.now(),
         elapsed: 0, tick: null, finished: false };
 
-  $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray').hidden = false;
+  $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false;
   $('play-title').textContent = set.title;
   setView(home);
   setView(startView(home));
@@ -375,6 +395,80 @@ function buildTray() {
   hint.id = 'tray-hint';
   hint.textContent = level === 'oni' ? 'タップで回す・上に引っぱって置く' : 'ピースを上に引っぱって置こう';
   tray.prepend(hint);
+  peekTray(false);
+  layoutTray();
+}
+
+// ---------------------------------------------------------------- ピース置き場の広さ
+const ROW_PX = 108, ROW_PAD = 10;   // 1段 = カード100px + すき間8px
+let trayRows = store.get('trayRows', 1);   // 希望の段数。実際の段数は layoutTray が画面と残り枚数で抑える
+const rowsPx = (n) => n * ROW_PX + ROW_PAD;
+
+function maxTrayRows() {
+  const tray = $('tray'), space = $('tray-space').getBoundingClientRect();
+  const safe = parseFloat(getComputedStyle(tray).paddingBottom) - 9;
+  const room = space.bottom - safe - 28 - $('bar').getBoundingClientRect().bottom - 56;   // 上に地図を少し残す
+  const cols = Math.max(1, Math.floor((space.width - 8) / 92));
+  const need = Math.ceil(G.pieces.filter((p) => !p.placed).length / cols);   // 全部見える段数より広げない
+  return Math.max(1, Math.min(Math.floor((room - ROW_PAD) / ROW_PX), need));
+}
+function setTrayHeight(px, rows) {
+  const wrap = $('tray-wrap');
+  wrap.style.setProperty('--h', px + 'px');
+  wrap.style.setProperty('--rows', rows);
+  wrap.classList.toggle('open', rows > 1);
+}
+function layoutTray() {
+  if (!G || $('tray-space').hidden) return;
+  const max = maxTrayRows(), rows = Math.min(trayRows, max), h = $('tray-handle');
+  setTrayHeight(rowsPx(rows), rows);
+  h.disabled = max === 1;
+  h.textContent = rows > 1 ? 'とじる' : 'ひろげる';
+  h.setAttribute('aria-expanded', String(rows > 1));
+}
+function setTrayRows(n) { trayRows = n; store.set('trayRows', n); layoutTray(); }
+window.addEventListener('resize', layoutTray);
+
+let peekTimer = null;
+function peekTray(on, delay = 0) {
+  clearTimeout(peekTimer);
+  if (delay) peekTimer = setTimeout(() => peekTray(on), delay);
+  else $('tray-wrap').classList.toggle('peek', on);
+}
+
+// つまみ: 上下に引っぱると段が増減し、タップで開け閉めする
+{
+  const h = $('tray-handle');
+  let grab = null, dragged = false;
+  h.addEventListener('pointerdown', (e) => {
+    if (grab || drag || !G) return;
+    h.setPointerCapture(e.pointerId);
+    peekTray(false);
+    dragged = false;
+    grab = { id: e.pointerId, y: e.clientY, from: rowsPx(Math.min(trayRows, maxTrayRows())), max: maxTrayRows(), px: 0 };
+  });
+  h.addEventListener('pointermove', (e) => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const dy = grab.y - e.clientY;
+    if (!dragged && Math.abs(dy) < 6) return;
+    dragged = true;
+    $('tray-wrap').classList.add('sizing');
+    grab.px = Math.min(Math.max(grab.from + dy, rowsPx(1)), rowsPx(grab.max));
+    setTrayHeight(grab.px, Math.max(1, Math.round((grab.px - ROW_PAD) / ROW_PX)));
+  });
+  const release = (e) => {
+    if (!grab || e.pointerId !== grab.id) return;
+    const px = grab.px;
+    grab = null;
+    $('tray-wrap').classList.remove('sizing');
+    if (dragged) setTrayRows(Math.max(1, Math.round((px - ROW_PAD) / ROW_PX)));
+  };
+  h.addEventListener('pointerup', release);
+  h.addEventListener('pointercancel', release);
+  h.addEventListener('click', () => {
+    if (dragged) { dragged = false; return; }   // 引っぱった直後の click は無視
+    setTrayRows(Math.min(trayRows, maxTrayRows()) > 1 ? 1 : 3);
+  });
 }
 
 function rotAttr(p) {
@@ -499,12 +593,13 @@ function cardDown(e, p, card) {
 
 function beginDrag(p, card, ev) {
   card.classList.add('lifted');
+  peekTray(true);
   const layer = clear('layer-drag');
   const g = el('g', {}, layer);
   el('path', { d: p.d, fill: COLORS[p.color], class: 'dragging', 'fill-rule': 'evenodd', transform: rotAttr(p) }, g);
   const [hx, hy] = center(p);
   const halo = el('circle', { cx: hx, cy: hy, r: 1, class: 'halo' }, g);
-  drag = { p, card, g, halo, tx: 0, ty: 0 };
+  drag = { p, card, g, halo, tx: 0, ty: 0, x: ev.clientX, y: ev.clientY, at: performance.now() };
 }
 
 function moveDrag(ev) {
@@ -529,12 +624,15 @@ function tolerancePx(p) {
 
 function endDrag(ev) {
   const { p, card } = drag;
-  const overTray = ev.clientY > $('tray').getBoundingClientRect().top;
+  const overTray = ev.clientY > $('tray-space').getBoundingClientRect().top;
+  // 広げた置き場では、少し触れて離しただけでも指が地図の上にあることになる。それは置いたとみなさない
+  const slipped = performance.now() - drag.at < 300 && Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 30;
   const offPx = Math.hypot(drag.tx, drag.ty) * scale();
   clear('layer-drag');
   drag = null;
   card.classList.remove('lifted');
-  if (overTray) return;   // 一覧に戻しただけ。ミスにしない
+  if (overTray || slipped || ev.type === 'pointercancel') { peekTray(false); return; }   // 一覧に戻しただけ。ミスにしない
+  peekTray(false, 1300);   // 名前や合否が見えてから置き場を戻す
   const posOk = offPx <= tolerancePx(p);
   if (posOk && p.rot === 0) {
     place(p, true);
@@ -551,7 +649,7 @@ function place(p, byUser) {
   p.placed = true;
   G.placedCount++;
   el('path', { d: p.d, fill: COLORS[p.color], class: 'placed', 'fill-rule': 'evenodd', 'data-k': p.k }, $('layer-placed'));
-  if (p.card) { p.card.remove(); p.card = null; }
+  if (p.card) { p.card.remove(); p.card = null; layoutTray(); }
   updateStats();
   if (byUser) {
     clear('layer-hint');   // むずかしいの「ここから」の印は、1枚置いたら消す
@@ -563,6 +661,7 @@ function place(p, byUser) {
 }
 
 function showHint(p) {
+  peekTray(false, 1900);
   clear('layer-hint');
   el('path', { d: p.d, class: 'hint', 'fill-rule': 'evenodd' }, $('layer-hint'));
   toast(`${showNames ? p.name : 'このピース'}はここ`);
@@ -600,7 +699,7 @@ function finish() {
   $('done-best').textContent = isBest ? 'ベスト記録！' : `ベスト ${fmtTime(best.time)}・ミス${best.miss}回`;
   // 一覧をしまって地図を広げ、全体が見えるところまでゆっくり引いてから操作を返す
   setTimeout(() => {
-    $('tray').hidden = true;
+    $('tray-space').hidden = true;
     animateView(G.home, 900, () => { $('done').hidden = false; });
   }, 700);
 }
