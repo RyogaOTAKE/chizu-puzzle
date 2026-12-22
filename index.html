@@ -329,7 +329,8 @@ async function startGame(set) {
 
   if (G) clearInterval(G.tick);
   G = { set, data, pieces, home, view: { ...home }, placedCount: 0, miss: 0, start: Date.now(),
-        elapsed: 0, tick: null, finished: false };
+        elapsed: 0, tick: null, finished: false,
+        hiddenAt: document.hidden ? Date.now() : null };
 
   $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false;
   $('play-title').textContent = set.title;
@@ -347,8 +348,15 @@ async function startGame(set) {
   }
   buildTray();
   updateStats();
-  G.tick = setInterval(() => { if (!G.finished) { G.elapsed = Math.floor((Date.now() - G.start) / 1000); $('timer').textContent = fmtTime(G.elapsed); } }, 500);
+  G.tick = setInterval(() => { if (!G.finished && G.hiddenAt == null) { G.elapsed = Math.floor((Date.now() - G.start) / 1000); $('timer').textContent = fmtTime(G.elapsed); } }, 500);
 }
+
+// アプリが見えていない間(別のアプリ・画面オフ)は時間を止める。戻ったら隠れていたぶん開始時刻をずらす
+document.addEventListener('visibilitychange', () => {
+  if (!G || G.finished) return;
+  if (document.hidden) G.hiddenAt ??= Date.now();
+  else if (G.hiddenAt != null) { G.start += Date.now() - G.hiddenAt; G.hiddenAt = null; }
+});
 
 function drawBoard() {
   for (const id of ['layer-bg', 'layer-ghost', 'layer-placed', 'layer-hint', 'layer-label', 'layer-drag']) clear(id);
