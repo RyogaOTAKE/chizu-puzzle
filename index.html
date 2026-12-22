@@ -217,6 +217,34 @@ const LEVELS = {
   hard: { name: 'むずかしい', help: '何もない海に、最初の1枚から隣どうしをくっつけていきます。' },
   oni: { name: '最難関', help: 'むずかしい+ピースがばらばらの向きに回っています。カードをタップすると45°ずつ回ります。向きも合わないとはまりません。' },
 };
+// むずかしい・最難関で最初に置いておくピースの候補(ピースの id)。形が分かりやすく、場所が散らばるように選んである
+const STARTS = {
+  jp: ['JP-01', 'JP-02', 'JP-15', 'JP-20', 'JP-12', 'JP-28', 'JP-34', 'JP-39', 'JP-46'],
+  'jp-hokkaido_tohoku': ['JP-01', 'JP-02', 'JP-05', 'JP-04', 'JP-07'],
+  'jp-kanto': ['JP-08', 'JP-10', 'JP-12', 'JP-14', 'JP-13'],
+  'jp-chubu': ['JP-15', 'JP-20', 'JP-22', 'JP-17', 'JP-23'],
+  'jp-kinki': ['JP-28', 'JP-24', 'JP-26', 'JP-30', 'JP-25'],
+  'jp-chugoku_shikoku': ['JP-32', 'JP-35', 'JP-33', 'JP-38', 'JP-39'],
+  'jp-kyushu_okinawa': ['JP-46', 'JP-42', 'JP-43', 'JP-44', 'JP-40'],
+  world: ['RUS', 'CHN', 'IND', 'SAU', 'COD', 'DZA', 'ZAF', 'USA', 'BRA', 'ARG'],
+  asia_east: ['CHN', 'IDN', 'MNG', 'MMR', 'THA', 'VNM'],
+  asia_west: ['IND', 'KAZ', 'SAU', 'IRN', 'TUR', 'PAK'],
+  europe: ['NOR', 'FRA', 'ITA', 'UKR', 'ESP', 'GRC', 'DEU', 'POL'],
+  africa: ['COD', 'DZA', 'EGY', 'ZAF', 'ETH', 'NGA', 'MLI', 'MOZ'],
+  n_america: ['CAN', 'USA', 'MEX', 'NIC', 'GTM'],
+  s_america: ['BRA', 'ARG', 'CHL', 'PER', 'COL', 'VEN'],
+  oceania: ['AUS', 'NZL', 'PNG'],
+};
+// 候補から1つ選ぶ。同じセットで続けて同じ始まりにはしない
+function pickStart(set, pieces, fallback) {
+  const last = store.get(`start.${set.key}`, null);
+  const all = pieces.filter((p) => (STARTS[set.key] || []).includes(p.id));
+  const fresh = all.filter((p) => p.id !== last);
+  const from = fresh.length ? fresh : all;
+  const p = from[Math.floor(Math.random() * from.length)] || fallback;
+  store.set(`start.${set.key}`, p.id);
+  return p;
+}
 const ROT_STEP = 45;
 // 手がかりなし(最初の1枚から隣をつなぐ)のむずかしさ
 const isBlind = () => level === 'hard' || level === 'oni';
@@ -337,13 +365,14 @@ async function startGame(set) {
   setView(home);
   setView(startView(home));
   drawBoard();
-  // むずかしい・最難関: 一番大きいピースを最初から置いておき、そこから隣をつないでいく
+  // むずかしい・最難関: 候補から選んだ1枚を最初から置いておき、そこから隣をつないでいく
   if (isBlind()) {
-    const anchor = order[0];
+    const anchor = pickStart(set, pieces, order[0]);
     anchor.rot = 0;
     place(anchor, false);
     const c = anchor.c;
     el('circle', { cx: c[0], cy: c[1], r: Math.hypot(anchor.b[2], anchor.b[3]) * 0.45, class: 'anchor-mark' }, $('layer-hint'));
+    centerOn(c);
     toast(`「${anchor.name}」から つなげよう`);
   }
   buildTray();
@@ -517,6 +546,12 @@ function startView(v) {
   const f = 1 / 2;
   const cx = v.x + v.w / 2, cy = v.y + v.h / 2;
   return { x: cx - v.w * f / 2, y: cy - v.h * f / 2, w: v.w * f, h: v.h * f };
+}
+// 寄せて始まる地図(世界全体)では、最初のピースが画面に入るように動かす
+function centerOn([cx, cy]) {
+  const v = G.view, h = G.home;
+  const fit = (c, size, lo, len) => Math.min(Math.max(c - size / 2, lo), lo + len - size);
+  setView({ ...v, x: fit(cx, v.w, h.x, h.w), y: fit(cy, v.h, h.y, h.h) });
 }
 $('fit').addEventListener('click', () => setView({ ...G.home }));
 svg.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.clientY, Math.exp(e.deltaY * 0.0015)); }, { passive: false });
