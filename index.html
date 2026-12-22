@@ -84,9 +84,8 @@
   .card span { font-size: 0.7rem; line-height: 1.1; text-align: center; pointer-events: none;
     max-width: 78px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
   .card.lifted { opacity: 0.25; }
-  .card.shake { animation: shake .35s; border-color: var(--bad); }
-  @keyframes shake { 0%,100% { transform: translateX(0) } 25% { transform: translateX(-6px) }
-    75% { transform: translateX(6px) } }
+  .card.out { display: none; }   /* 地図の上に仮置き中 */
+  .card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
   #tray-hint { color: var(--muted); font-size: 0.8rem; padding: 0 8px; white-space: nowrap; }
   #tray-wrap.open #tray-hint { display: none; }
 
@@ -96,6 +95,8 @@
   .ghost-fill { fill: #e6dfcf; }
   .placed { stroke: #fffdf8; stroke-width: 0.8; stroke-linejoin: round; }
   .dragging { stroke: #2c2a26; stroke-width: 1.2; opacity: 0.9; }
+  .loose { stroke: #2c2a26; stroke-width: 1.2; stroke-linejoin: round; opacity: 0.92; cursor: grab; }
+  .loose.sel { stroke: var(--accent); stroke-width: 2; }
   .anchor-mark { fill: none; stroke: var(--accent); stroke-width: 2; stroke-dasharray: 4 3; }
   .hint { fill: rgba(209, 73, 91, 0.25); stroke: var(--bad); stroke-width: 2;
     animation: blink .4s ease-in-out 4 alternate; }
@@ -148,6 +149,7 @@
     <div class="title" id="play-title"></div>
     <span class="stat" id="progress"></span>
     <span class="stat" id="timer">0:00</span>
+    <button class="icon-btn" id="hint">ヒント</button>
     <button class="icon-btn" id="fit" aria-label="全体を表示">全体</button>
   </div>
   <div id="board-wrap">
@@ -155,6 +157,7 @@
       <g id="layer-bg"></g>
       <g id="layer-ghost"></g>
       <g id="layer-placed"></g>
+      <g id="layer-loose"></g>
       <g id="layer-hint"></g>
       <g id="layer-label"></g>
       <g id="layer-drag"></g>
@@ -266,6 +269,10 @@ let showNames = store.get('names', true);
 const $ = (id) => document.getElementById(id);
 function fmtTime(sec) { const m = Math.floor(sec / 60), s = sec % 60; return `${m}:${String(s).padStart(2, '0')}`; }
 
+// 記録の回数。仮置きできるようになる前(〜2026-12-22)の記録はミスの回数を持っている
+const countOf = (rec) => rec.hint ?? rec.miss;
+const countText = (rec) => rec.hint != null ? `ヒント${rec.hint}` : `ミス${rec.miss}`;
+
 function renderHome() {
   for (const b of $('levels').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.level === level));
   $('level-help').textContent = LEVELS[level].help;
@@ -285,7 +292,7 @@ function renderHome() {
       b.innerHTML = '<b></b><small></small>';
       b.querySelector('b').textContent = s.title;
       const sm = b.querySelector('small');
-      if (best) { sm.className = 'best'; sm.textContent = `ベスト ${fmtTime(best.time)}・ミス${best.miss}`; }
+      if (best) { sm.className = 'best'; sm.textContent = `ベスト ${fmtTime(best.time)}・${countText(best)}`; }
       else sm.textContent = COUNTS[s.key] ? `${COUNTS[s.key]}ピース` : 'まだ';
       b.addEventListener('click', () => startGame(s));
       box.appendChild(b);
@@ -335,7 +342,7 @@ async function startGame(set) {
     return { ...p, n: p.n.filter((j) => pos.has(j)).map((j) => pos.get(j)) };
   });
   pieces.forEach((p, k) => {
-    p.k = k; p.island = p.n.length === 0; p.placed = false; p.miss = 0;
+    p.k = k; p.island = p.n.length === 0; p.placed = false; p.loose = null; p.hints = 0;
     // 最難関: 正しい向き(0°)以外のどれかに回しておく
     p.rot = level === 'oni' ? ROT_STEP * (1 + Math.floor(Math.random() * (360 / ROT_STEP - 1))) : 0;
   });
@@ -356,11 +363,11 @@ async function startGame(set) {
   const home = { x: x0 - mx, y: y0 - my, w: x1 - x0 + 2 * mx, h: y1 - y0 + 2 * my };
 
   if (G) clearInterval(G.tick);
-  G = { set, data, pieces, home, view: { ...home }, placedCount: 0, miss: 0, start: Date.now(),
+  G = { set, data, pieces, home, view: { ...home }, placedCount: 0, hints: 0, last: null, start: Date.now(),
         elapsed: 0, tick: null, finished: false,
         hiddenAt: document.hidden ? Date.now() : null };
 
-  $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false;
+  $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false; $('hint').hidden = false;
   $('play-title').textContent = set.title;
   setView(home);
   setView(startView(home));
@@ -388,7 +395,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function drawBoard() {
-  for (const id of ['layer-bg', 'layer-ghost', 'layer-placed', 'layer-hint', 'layer-label', 'layer-drag']) clear(id);
+  for (const id of ['layer-bg', 'layer-ghost', 'layer-placed', 'layer-loose', 'layer-hint', 'layer-label', 'layer-drag']) clear(id);
   const bg = $('layer-bg'), ghost = $('layer-ghost');
   if (!isBlind() && G.data.bg) el('path', { d: G.data.bg, class: 'bg', 'fill-rule': 'evenodd' }, bg);
   if (level === 'normal') {
@@ -430,7 +437,7 @@ function buildTray() {
   if (!rest.length) tray.innerHTML = '';
   const hint = document.createElement('div');
   hint.id = 'tray-hint';
-  hint.textContent = level === 'oni' ? 'タップで回す・上に引っぱって置く' : 'ピースを上に引っぱって置こう';
+  hint.textContent = level === 'oni' ? 'タップで回す・上に引っぱって置く' : '上に引っぱって、好きな所に置こう';
   tray.prepend(hint);
   peekTray(false);
   layoutTray();
@@ -446,7 +453,7 @@ function maxTrayRows() {
   const safe = parseFloat(getComputedStyle(tray).paddingBottom) - 9;
   const room = space.bottom - safe - 28 - $('bar').getBoundingClientRect().bottom - 56;   // 上に地図を少し残す
   const cols = Math.max(1, Math.floor((space.width - 8) / 92));
-  const need = Math.ceil(G.pieces.filter((p) => !p.placed).length / cols);   // 全部見える段数より広げない
+  const need = Math.ceil(G.pieces.filter((p) => !p.placed && !p.loose).length / cols);   // 全部見える段数より広げない
   return Math.max(1, Math.min(Math.floor((room - ROW_PAD) / ROW_PX), need));
 }
 function setTrayHeight(px, rows) {
@@ -517,6 +524,59 @@ function rotateCard(p) {
   p.cardPath.setAttribute('transform', rotAttr(p));
 }
 
+// ---------------------------------------------------------------- 仮置き(地図の上に置いたままのピース)
+// p.loose = { tx, ty, g }。正しい位置からのずれを地図の単位で持つので、地図を動かすと一緒に動く
+function putLoose(p, tx, ty) {
+  if (p.loose) p.loose.g.remove();
+  const g = el('g', { transform: `translate(${tx} ${ty})` }, $('layer-loose'));
+  el('path', { d: p.d, fill: COLORS[p.color], class: 'loose', 'fill-rule': 'evenodd', transform: rotAttr(p) }, g);
+  p.loose = { tx, ty, g };
+  p.card.classList.add('out');
+  select(p);
+  layoutTray();
+}
+function backToTray(p) {
+  if (p.loose) { p.loose.g.remove(); p.loose = null; }
+  p.card.classList.remove('out');
+  layoutTray();
+}
+// 指の下の仮置きピース。小さい国は指で狙えないので、近くにあれば拾う
+function looseAt(x, y) {
+  const loose = G.pieces.filter((p) => p.loose);
+  if (!loose.length) return null;
+  // 細長い国もつかめるよう、指の真下になければ少し外側まで見る
+  for (const r of [0, 8, 16]) {
+    for (let i = 0; i < (r ? 8 : 1); i++) {
+      const a = i * Math.PI / 4;
+      const hit = document.elementsFromPoint(x + r * Math.cos(a), y + r * Math.sin(a)).find((e) => e.classList.contains('loose'));
+      if (hit) return loose.find((p) => p.loose.g === hit.parentNode);
+    }
+  }
+  const s = scale(), at = toData(x, y);
+  let best = null, bestD = 24;
+  for (const p of loose) {
+    if (Math.max(p.b[2], p.b[3]) * s > 48) continue;
+    const [cx, cy] = center(p), d = Math.hypot(cx + p.loose.tx - at.x, cy + p.loose.ty - at.y) * s;
+    if (d < bestD) { best = p; bestD = d; }
+  }
+  return best;
+}
+// 最後にさわったピース。ヒントはこのピースに出す
+function select(p) {
+  G.last = p;
+  for (const e of document.querySelectorAll('.card.sel, .loose.sel')) e.classList.remove('sel');
+  if (p.card) p.card.classList.add('sel');
+  if (p.loose) p.loose.g.firstChild.classList.add('sel');
+}
+function tapLoose(p) {
+  select(p);
+  if (level === 'oni') {
+    rotateCard(p);
+    p.loose.g.firstChild.setAttribute('transform', rotAttr(p));
+    if (p.rot === 0 && isNear(p, p.loose.tx, p.loose.ty)) place(p, true);
+  } else if (showNames) toast(p.name);
+}
+
 function updateStats() {
   $('progress').textContent = `${G.placedCount}/${G.pieces.length}`;
 }
@@ -558,20 +618,32 @@ svg.addEventListener('wheel', (e) => { e.preventDefault(); zoomAt(e.clientX, e.c
 
 const touches = new Map();
 let pinch = null, panMoved = false;
+let pick = null;   // 仮置きピースに指を置いた状態。動かしたら持ち上げ、2本目の指が来たら拡大縮小にゆずる
 svg.addEventListener('pointerdown', (e) => {
   if (drag) return;
   svg.setPointerCapture(e.pointerId);
   touches.set(e.pointerId, { x: e.clientX, y: e.clientY });
   panMoved = false;
+  const under = touches.size === 1 && !G.finished ? looseAt(e.clientX, e.clientY) : null;
+  pick = under && { p: under, x: e.clientX, y: e.clientY };
   if (touches.size === 2) {
     const [a, b] = [...touches.values()];
     pinch = { d: Math.hypot(a.x - b.x, a.y - b.y) };
   }
 });
 svg.addEventListener('pointermove', (e) => {
+  if (drag && drag.boardId === e.pointerId) { moveDrag(e); return; }
   if (!touches.has(e.pointerId) || drag) return;
   const prev = touches.get(e.pointerId);
   const cur = { x: e.clientX, y: e.clientY };
+  if (pick) {
+    if (Math.hypot(cur.x - pick.x, cur.y - pick.y) < 6) return;
+    const { p, x, y } = pick;
+    pick = null; touches.delete(e.pointerId);
+    beginDrag(p, p.card, e, { x, y });
+    moveDrag(e);
+    return;
+  }
   touches.set(e.pointerId, cur);
   if (touches.size === 1) {
     const dx = cur.x - prev.x, dy = cur.y - prev.y;
@@ -586,9 +658,16 @@ svg.addEventListener('pointermove', (e) => {
   }
 });
 function boardUp(e) {
+  if (drag && drag.boardId === e.pointerId) { endDrag(e); return; }
   if (!touches.has(e.pointerId)) return;
   touches.delete(e.pointerId);
   if (touches.size < 2) pinch = null;
+  if (pick) {
+    const p = pick.p;
+    pick = null;
+    if (e.type === 'pointerup') tapLoose(p);
+    return;
+  }
   // 動かさずに離したら、置いたピースの名前を出す
   if (!panMoved && touches.size === 0 && e.type === 'pointerup') {
     // pointer capture 中は e.target が svg 自身になるので、指の下の要素を引き直す
@@ -622,7 +701,10 @@ function cardDown(e, p, card) {
     cleanup();
     if (drag) endDrag(ev);
     // 動かさずに離した = タップ。最難関ではピースを回す
-    else if (ev.type === 'pointerup' && level === 'oni' && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) rotateCard(p);
+    else if (ev.type === 'pointerup' && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) {
+      select(p);
+      if (level === 'oni') rotateCard(p);
+    }
   };
   const cleanup = () => {
     window.removeEventListener('pointermove', move);
@@ -634,7 +716,9 @@ function cardDown(e, p, card) {
   window.addEventListener('pointercancel', up);
 }
 
-function beginDrag(p, card, ev) {
+// from: 仮置きピースを地図の上でつかんだときの、最初に触れた位置
+function beginDrag(p, card, ev, from) {
+  select(p);
   card.classList.add('lifted');
   peekTray(true);
   const layer = clear('layer-drag');
@@ -642,15 +726,24 @@ function beginDrag(p, card, ev) {
   el('path', { d: p.d, fill: COLORS[p.color], class: 'dragging', 'fill-rule': 'evenodd', transform: rotAttr(p) }, g);
   const [hx, hy] = center(p);
   const halo = el('circle', { cx: hx, cy: hy, r: 1, class: 'halo' }, g);
-  drag = { p, card, g, halo, tx: 0, ty: 0, x: ev.clientX, y: ev.clientY, at: performance.now() };
+  drag = { p, card, g, halo, tx: 0, ty: 0, x: ev.clientX, y: ev.clientY, at: performance.now(),
+           boardId: from ? ev.pointerId : null, grab: { x: 0, y: LIFT_PX / scale() } };
+  if (from) {
+    p.loose.g.setAttribute('visibility', 'hidden');
+    // 大きいピースはつかんだ所を持って動かす。小さいピースは指で隠れるので、指の上に出す
+    if (Math.max(p.b[2], p.b[3]) * scale() >= 90) {
+      const at = toData(from.x, from.y);
+      drag.grab = { x: at.x - hx - p.loose.tx, y: at.y - hy - p.loose.ty };
+    }
+  }
 }
 
 function moveDrag(ev) {
   const s = scale();
-  const at = toData(ev.clientX, ev.clientY - LIFT_PX);
-  // ピースの中心(外接矩形の中央)を指の上に合わせる
+  const at = toData(ev.clientX, ev.clientY);
+  // grab = ピースの中心(外接矩形の中央)から見た指の位置
   const [cx, cy] = center(drag.p);
-  drag.tx = at.x - cx; drag.ty = at.y - cy;
+  drag.tx = at.x - drag.grab.x - cx; drag.ty = at.y - drag.grab.y - cy;
   drag.g.setAttribute('transform', `translate(${drag.tx} ${drag.ty})`);
   // 小さすぎて見えないピースは輪で居場所を示す
   const sizePx = Math.max(drag.p.b[2], drag.p.b[3]) * s;
@@ -665,31 +758,30 @@ function tolerancePx(p) {
   return Math.min(Math.max(20, diag * 0.28), 64);
 }
 
+const isNear = (p, tx, ty) => Math.hypot(tx, ty) * scale() <= tolerancePx(p);
+
 function endDrag(ev) {
-  const { p, card } = drag;
+  const { p, card, tx, ty } = drag;
   const overTray = ev.clientY > $('tray-space').getBoundingClientRect().top;
-  // 広げた置き場では、少し触れて離しただけでも指が地図の上にあることになる。それは置いたとみなさない
+  // 少し触れて離しただけなら、動かさなかったことにする
   const slipped = performance.now() - drag.at < 300 && Math.hypot(ev.clientX - drag.x, ev.clientY - drag.y) < 30;
-  const offPx = Math.hypot(drag.tx, drag.ty) * scale();
   clear('layer-drag');
   drag = null;
   card.classList.remove('lifted');
-  if (overTray || slipped || ev.type === 'pointercancel') { peekTray(false); return; }   // 一覧に戻しただけ。ミスにしない
-  peekTray(false, 1300);   // 名前や合否が見えてから置き場を戻す
-  const posOk = offPx <= tolerancePx(p);
-  if (posOk && p.rot === 0) {
-    place(p, true);
-    return;
-  }
-  G.miss++; p.miss++;
-  card.classList.remove('shake'); void card.offsetWidth; card.classList.add('shake');
-  if (posOk) toast('場所はあってる！ 向きがちがう');   // 向きのミスは場所のヒントを出さない
-  else if (p.miss >= 3) showHint(p);
-  else toast(p.island ? 'もう少し近くに' : 'そこじゃないみたい');
+  if (p.loose) p.loose.g.removeAttribute('visibility');
+  if (slipped || ev.type === 'pointercancel') { peekTray(false); return; }
+  if (overTray) { backToTray(p); peekTray(false); return; }
+  peekTray(false, 1300);   // 置いた所が見えてから置き場を戻す
+  const near = isNear(p, tx, ty);
+  if (near && p.rot === 0) { place(p, true); return; }
+  putLoose(p, tx, ty);     // はまらなければ、そこに置いたままにする
+  if (near) toast('場所はあってる！ 向きがちがう');
 }
 
 function place(p, byUser) {
   p.placed = true;
+  if (p.loose) { p.loose.g.remove(); p.loose = null; }
+  if (G.last === p) G.last = null;
   G.placedCount++;
   el('path', { d: p.d, fill: COLORS[p.color], class: 'placed', 'fill-rule': 'evenodd', 'data-k': p.k }, $('layer-placed'));
   if (p.card) { p.card.remove(); p.card = null; layoutTray(); }
@@ -698,12 +790,21 @@ function place(p, byUser) {
     clear('layer-hint');   // むずかしいの「ここから」の印は、1枚置いたら消す
     flashLabel(p, 1200);
     const miss = store.get('miss', {});
-    if (p.miss) { miss[p.id] = (miss[p.id] || 0) + p.miss; store.set('miss', miss); }
+    if (p.hints) { miss[p.id] = (miss[p.id] || 0) + p.hints; store.set('miss', miss); }
     if (G.placedCount === G.pieces.length) finish();
   }
 }
 
+$('hint').addEventListener('click', () => {
+  if (!G || G.finished || drag) return;
+  if (!G.last) { toast('知りたいピースをタップしてから'); return; }
+  G.hints++; G.last.hints++;
+  showHint(G.last);
+});
 function showHint(p) {
+  const c = center(p), v = G.view;
+  if (c[0] < v.x || c[0] > v.x + v.w || c[1] < v.y || c[1] > v.y + v.h) centerOn(c);
+  peekTray(true);
   peekTray(false, 1900);
   clear('layer-hint');
   el('path', { d: p.d, class: 'hint', 'fill-rule': 'evenodd' }, $('layer-hint'));
@@ -735,14 +836,14 @@ function finish() {
   $('timer').textContent = fmtTime(time);
   const key = `best.${G.set.key}.${level}`;
   const best = store.get(key, null);
-  const isBest = !best || G.miss < best.miss || (G.miss === best.miss && time < best.time);
-  if (isBest) store.set(key, { time, miss: G.miss, at: new Date().toISOString().slice(0, 10) });
+  const isBest = !best || G.hints < countOf(best) || (G.hints === countOf(best) && time < best.time);
+  if (isBest) store.set(key, { time, hint: G.hints, at: new Date().toISOString().slice(0, 10) });
   $('done-title').textContent = `${G.set.title}(${LEVELS[level].name})`;
-  $('done-stats').textContent = `${fmtTime(time)}・ミス ${G.miss}回`;
-  $('done-best').textContent = isBest ? 'ベスト記録！' : `ベスト ${fmtTime(best.time)}・ミス${best.miss}回`;
+  $('done-stats').textContent = `${fmtTime(time)}・ヒント ${G.hints}回`;
+  $('done-best').textContent = isBest ? 'ベスト記録！' : `ベスト ${fmtTime(best.time)}・${countText(best)}回`;
   // 一覧をしまって地図を広げ、全体が見えるところまでゆっくり引いてから操作を返す
   setTimeout(() => {
-    $('tray-space').hidden = true;
+    $('tray-space').hidden = true; $('hint').hidden = true;
     animateView(G.home, 900, () => { $('done').hidden = false; });
   }, 700);
 }
