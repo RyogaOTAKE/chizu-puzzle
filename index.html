@@ -106,6 +106,43 @@
     stroke: #fffdf8; stroke-width: 3; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
   path, circle { vector-effect: non-scaling-stroke; }
 
+  /* ---------- ドパガキモード ---------- */
+  #hud { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
+  #hud .main { flex: 1; min-width: 0; background: rgba(255, 253, 248, 0.92); border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px 7px; }
+  #hud .line { display: flex; justify-content: space-between; align-items: baseline; font-variant-numeric: tabular-nums; }
+  #hud-score { font-size: 1.15rem; }
+  #hud-combo { font-weight: 700; color: #c2410c; }
+  #hud .meter { height: 4px; border-radius: 4px; background: var(--line); overflow: hidden; margin-top: 3px; }
+  #hud .meter i { display: block; height: 100%; width: 0; background: #ea7a2f; }
+  #hud .gauge { position: relative; height: 15px; }
+  #hud .gauge i { background: #f5b82e; }
+  #hud .gauge span { position: absolute; inset: 0; font-size: 0.65rem; line-height: 15px; text-align: center; }
+  #sound { pointer-events: auto; white-space: nowrap; }
+  #timer.hurry { color: var(--bad); font-weight: 700; }
+  #play.dopa #toast { top: 76px; }
+  #fx-canvas { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+  #board-wrap { transition: background .5s; }
+  #board-wrap.fever { background: #ffe9b8; }
+  #board-wrap.rainbow::after { content: ''; position: absolute; inset: 0; pointer-events: none; border: 6px solid;
+    border-image: linear-gradient(90deg, #ff5f6d, #ffb52e, #7ed957, #38b6ff, #a56bff, #ff5f6d) 1; animation: hue 3s linear infinite; }
+  @keyframes hue { to { filter: hue-rotate(360deg) } }
+  .gold { fill: #ffcf33; stroke: #fff6cf; stroke-width: 1.2; transition: opacity .6s; }
+  .gold.fade { opacity: 0; }
+  .judge, .banner { position: absolute; transform: translate(-50%, -50%); pointer-events: none; text-align: center; white-space: nowrap;
+    font-weight: 800; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff; animation: pop .9s ease-out both; }
+  .judge b { display: block; font-size: 1.25rem; }
+  .judge small { font-size: 0.85rem; }
+  .judge.perfect { color: #d9480f; } .judge.great { color: #1971c2; } .judge.good { color: #2b8a3e; }
+  .banner { left: 50%; font-size: 1.35rem; animation-duration: 1.8s; }
+  .banner.is-fever { font-size: 2rem; color: #e8590c; }
+  .banner.is-conquer { color: #a86400; }
+  @keyframes pop { 0% { opacity: 0; scale: .5 } 15% { opacity: 1; scale: 1.15 } 30% { scale: 1 } 75% { opacity: 1 } 100% { opacity: 0; translate: 0 -14px } }
+  @media (prefers-reduced-motion: reduce) {
+    #board-wrap.rainbow::after { animation: none; border-image: none; border-color: #f5b82e; }
+    .judge, .banner { animation-name: pop-calm; }
+    @keyframes pop-calm { 0%, 75% { opacity: 1 } 100% { opacity: 0 } }
+  }
+
   /* ---------- できあがり ---------- */
   /* 完成したら地図を眺められるよう、画面をふさがず下に小さく浮かせる */
   #done { position: fixed; left: 0; right: 0; bottom: 0; display: flex; justify-content: center;
@@ -138,6 +175,14 @@
     </div>
     <p class="opt-help" id="level-help"></p>
     <label class="check"><input type="checkbox" id="show-names"> ピースに名前を出す</label>
+    <label class="check"><input type="checkbox" id="dopa"> ドパガキモード</label>
+    <div id="dopa-opts" hidden>
+      <div class="seg" id="dopa-kinds">
+        <button data-kind="full">さいごまで</button>
+        <button data-kind="attack">60秒アタック</button>
+      </div>
+      <p class="opt-help" id="dopa-help" style="margin-top:6px"></p>
+    </div>
   </div>
   <div id="groups"></div>
   <p class="credit">地図データ: Natural Earth(パブリックドメイン)。とても小さい国(バチカン・シンガポールなど)はピースにしていません。</p>
@@ -154,14 +199,26 @@
   </div>
   <div id="board-wrap">
     <svg id="board" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid meet">
-      <g id="layer-bg"></g>
-      <g id="layer-ghost"></g>
-      <g id="layer-placed"></g>
+      <g id="shake">
+        <g id="layer-bg"></g>
+        <g id="layer-ghost"></g>
+        <g id="layer-placed"></g>
+        <g id="layer-gold"></g>
+      </g>
       <g id="layer-loose"></g>
       <g id="layer-hint"></g>
       <g id="layer-label"></g>
       <g id="layer-drag"></g>
     </svg>
+    <canvas id="fx-canvas"></canvas>
+    <div id="hud" hidden>
+      <div class="main">
+        <div class="line"><b id="hud-score"></b><span id="hud-combo"></span></div>
+        <div class="meter"><i id="hud-combo-left"></i></div>
+        <div class="meter gauge"><i id="hud-gauge-fill"></i><span id="hud-gauge-text"></span></div>
+      </div>
+      <button class="icon-btn" id="sound"></button>
+    </div>
     <div id="toast"></div>
   </div>
   <div id="tray-space">
@@ -175,7 +232,7 @@
 <div id="done" hidden>
   <div class="panel">
     <div class="head">
-      <h2>かんせい！</h2>
+      <h2 id="done-head">かんせい！</h2>
       <span class="sub" id="done-title"></span>
     </div>
     <div class="sub"><span id="done-stats"></span> <span id="done-best"></span></div>
@@ -264,6 +321,9 @@ const store = {
 };
 let level = store.get('level', 'normal');
 let showNames = store.get('names', true);
+let dopa = store.get('dopa', false);        // ドパガキモード
+let attack = store.get('attack', false);    // ドパガキモードの60秒アタック
+let sound = store.get('sound', true);
 
 // ---------------------------------------------------------------- 選ぶ画面
 const $ = (id) => document.getElementById(id);
@@ -277,6 +337,10 @@ function renderHome() {
   for (const b of $('levels').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.level === level));
   $('level-help').textContent = LEVELS[level].help;
   $('show-names').checked = showNames;
+  $('dopa').checked = dopa;
+  $('dopa-opts').hidden = !dopa;
+  for (const b of $('dopa-kinds').querySelectorAll('button')) b.setAttribute('aria-pressed', String((b.dataset.kind === 'attack') === attack));
+  $('dopa-help').textContent = attack ? '60秒で何枚はめられるか。1枚はめるごとに2秒のびます。' : 'すばやく、ぴったり置くほど高得点。全部はめるまで遊びます。';
   const root = $('groups');
   root.textContent = '';
   for (const g of GROUPS) {
@@ -292,7 +356,9 @@ function renderHome() {
       b.innerHTML = '<b></b><small></small>';
       b.querySelector('b').textContent = s.title;
       const sm = b.querySelector('small');
-      if (best) { sm.className = 'best'; sm.textContent = `ベスト ${fmtTime(best.time)}・${countText(best)}`; }
+      const top = dopa && store.get(fxKey(s), null);
+      if (top) { sm.className = 'best'; sm.textContent = `ベスト ${pts(top.score)}`; }
+      else if (best && !dopa) { sm.className = 'best'; sm.textContent = `ベスト ${fmtTime(best.time)}・${countText(best)}`; }
       else sm.textContent = COUNTS[s.key] ? `${COUNTS[s.key]}ピース` : 'まだ';
       b.addEventListener('click', () => startGame(s));
       box.appendChild(b);
@@ -305,6 +371,11 @@ $('levels').addEventListener('click', (e) => {
   level = b.dataset.level; store.set('level', level); renderHome();
 });
 $('show-names').addEventListener('change', (e) => { showNames = e.target.checked; store.set('names', showNames); });
+$('dopa').addEventListener('change', (e) => { dopa = e.target.checked; store.set('dopa', dopa); renderHome(); });
+$('dopa-kinds').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  attack = b.dataset.kind === 'attack'; store.set('attack', attack); renderHome();
+});
 
 // ---------------------------------------------------------------- データ
 const cache = {};
@@ -362,9 +433,10 @@ async function startGame(set) {
   const mx = (x1 - x0) * 0.06, my = (y1 - y0) * 0.06;
   const home = { x: x0 - mx, y: y0 - my, w: x1 - x0 + 2 * mx, h: y1 - y0 + 2 * my };
 
+  fxStop();
   if (G) clearInterval(G.tick);
   G = { set, data, pieces, home, view: { ...home }, placedCount: 0, hints: 0, last: null, start: Date.now(),
-        elapsed: 0, tick: null, finished: false,
+        elapsed: 0, tick: null, finished: false, fx: null,
         hiddenAt: document.hidden ? Date.now() : null };
 
   $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false; $('hint').hidden = false;
@@ -384,7 +456,8 @@ async function startGame(set) {
   }
   buildTray();
   updateStats();
-  G.tick = setInterval(() => { if (!G.finished && G.hiddenAt == null) { G.elapsed = Math.floor((Date.now() - G.start) / 1000); $('timer').textContent = fmtTime(G.elapsed); } }, 500);
+  G.tick = setInterval(() => { if (!G.finished && G.hiddenAt == null) { G.elapsed = Math.floor((Date.now() - G.start) / 1000); if (!G.fx || !G.fx.attack) $('timer').textContent = fmtTime(G.elapsed); } }, 500);
+  if (dopa) fxStart();
 }
 
 // アプリが見えていない間(別のアプリ・画面オフ)は時間を止める。戻ったら隠れていたぶん開始時刻をずらす
@@ -573,7 +646,7 @@ function tapLoose(p) {
   if (level === 'oni') {
     rotateCard(p);
     p.loose.g.firstChild.setAttribute('transform', rotAttr(p));
-    if (p.rot === 0 && isNear(p, p.loose.tx, p.loose.ty)) place(p, true);
+    if (p.rot === 0 && isNear(p, p.loose.tx, p.loose.ty)) place(p, true, offBy(p, p.loose.tx, p.loose.ty));
   } else if (showNames) toast(p.name);
 }
 
@@ -685,9 +758,10 @@ const LIFT_PX = 56;   // 指で隠れないよう、ピースを指の少し上�
 
 function cardDown(e, p, card) {
   if (drag || G.finished) return;
-  const start = { x: e.clientX, y: e.clientY, id: e.pointerId };
+  const start = { x: e.clientX, y: e.clientY, id: e.pointerId }, game = G;
   const move = (ev) => {
     if (ev.pointerId !== start.id) return;
+    if (G !== game || game.finished) { cleanup(); return; }   // さわっている間に時間切れになった
     const dx = ev.clientX - start.x, dy = ev.clientY - start.y;
     if (!drag) {
       if (Math.hypot(dx, dy) < 8) return;
@@ -699,6 +773,7 @@ function cardDown(e, p, card) {
   const up = (ev) => {
     if (ev.pointerId !== start.id) return;
     cleanup();
+    if (G !== game || game.finished) return;
     if (drag) endDrag(ev);
     // 動かさずに離した = タップ。最難関ではピースを回す
     else if (ev.type === 'pointerup' && Math.hypot(ev.clientX - start.x, ev.clientY - start.y) < 8) {
@@ -758,7 +833,9 @@ function tolerancePx(p) {
   return Math.min(Math.max(20, diag * 0.28), 64);
 }
 
-const isNear = (p, tx, ty) => Math.hypot(tx, ty) * scale() <= tolerancePx(p);
+// 正しい位置からのずれ。吸い付く範囲を1とする
+const offBy = (p, tx, ty) => Math.hypot(tx, ty) * scale() / tolerancePx(p);
+const isNear = (p, tx, ty) => offBy(p, tx, ty) <= (isFever() ? FX.feverReach : 1);
 
 function endDrag(ev) {
   const { p, card, tx, ty } = drag;
@@ -773,12 +850,12 @@ function endDrag(ev) {
   if (overTray) { backToTray(p); peekTray(false); return; }
   peekTray(false, 1300);   // 置いた所が見えてから置き場を戻す
   const near = isNear(p, tx, ty);
-  if (near && p.rot === 0) { place(p, true); return; }
+  if (near && p.rot === 0) { place(p, true, offBy(p, tx, ty)); return; }
   putLoose(p, tx, ty);     // はまらなければ、そこに置いたままにする
   if (near) toast('場所はあってる！ 向きがちがう');
 }
 
-function place(p, byUser) {
+function place(p, byUser, off = 0) {
   p.placed = true;
   if (p.loose) { p.loose.g.remove(); p.loose = null; }
   if (G.last === p) G.last = null;
@@ -791,6 +868,7 @@ function place(p, byUser) {
     flashLabel(p, 1200);
     const miss = store.get('miss', {});
     if (p.hints) { miss[p.id] = (miss[p.id] || 0) + p.hints; store.set('miss', miss); }
+    if (G.fx) fxPlaced(p, off);
     if (G.placedCount === G.pieces.length) finish();
   }
 }
@@ -834,25 +912,43 @@ function finish() {
   clearInterval(G.tick);
   const time = Math.max(1, Math.round((Date.now() - G.start) / 1000));
   $('timer').textContent = fmtTime(time);
+  $('done-head').textContent = G.placedCount === G.pieces.length ? 'かんせい！' : 'タイムアップ！';
+  $('done-title').textContent = `${G.set.title}(${LEVELS[level].name})`;
+  if (G.fx) finishFx(); else finishNormal(time);
+  // 一覧をしまって地図を広げ、全体が見えるところまでゆっくり引いてから操作を返す
+  const game = G, quick = game.fx && game.fx.attack;   // 60秒アタックはすぐ再戦できるよう短くする
+  setTimeout(() => {
+    if (G !== game) return;
+    $('tray-space').hidden = true; $('hint').hidden = true;
+    animateView(G.home, quick ? 350 : 900, () => { $('done').hidden = false; });
+  }, quick ? 300 : 700);
+}
+function finishNormal(time) {
   const key = `best.${G.set.key}.${level}`;
   const best = store.get(key, null);
   const isBest = !best || G.hints < countOf(best) || (G.hints === countOf(best) && time < best.time);
   if (isBest) store.set(key, { time, hint: G.hints, at: new Date().toISOString().slice(0, 10) });
-  $('done-title').textContent = `${G.set.title}(${LEVELS[level].name})`;
   $('done-stats').textContent = `${fmtTime(time)}・ヒント ${G.hints}回`;
   $('done-best').textContent = isBest ? 'ベスト記録！' : `ベスト ${fmtTime(best.time)}・${countText(best)}回`;
-  // 一覧をしまって地図を広げ、全体が見えるところまでゆっくり引いてから操作を返す
-  setTimeout(() => {
-    $('tray-space').hidden = true; $('hint').hidden = true;
-    animateView(G.home, 900, () => { $('done').hidden = false; });
-  }, 700);
+}
+function finishFx() {
+  const fx = G.fx, full = G.placedCount === G.pieces.length;
+  const left = fx.attack && full ? Math.max(0, Math.floor(attackLeft() / 1000)) : 0;
+  fx.score += left * FX.attackLeftPts;
+  if (fx.attack) $('timer').textContent = fmtTime(left);
+  fxEnd();
+  fx.combo = 0; fx.gauge = 0; fxHud();
+  const key = fxKey(G.set), best = store.get(key, null), isBest = fx.score > (best ? best.score : 0);
+  if (isBest) store.set(key, { score: fx.score, combo: fx.maxCombo, placed: fx.placed, at: new Date().toISOString().slice(0, 10) });
+  $('done-stats').textContent = `${pts(fx.score)}・${fx.placed}枚・最大${fx.maxCombo}コンボ` + (left ? `・残り${left}秒` : '');
+  $('done-best').textContent = isBest ? 'ベスト記録！' : best ? `ベスト ${pts(best.score)}` : '';
 }
 
 function animateView(to, ms, done) {
-  const from = { ...G.view }, t0 = performance.now();
+  const from = { ...G.view }, t0 = performance.now(), game = G;
   const ease = (t) => 1 - Math.pow(1 - t, 3);
   const step = (now) => {
-    if (!G) return;
+    if (G !== game) return;
     const t = Math.min(1, (now - t0) / ms), e = ease(t);
     setView({ x: from.x + (to.x - from.x) * e, y: from.y + (to.y - from.y) * e,
               w: from.w + (to.w - from.w) * e, h: from.h + (to.h - from.h) * e });
@@ -861,7 +957,331 @@ function animateView(to, ms, done) {
   requestAnimationFrame(step);
 }
 
+// ---------------------------------------------------------------- ドパガキモード
+// 難易度に重ねる演出のスイッチ。OFF のときは G.fx が null で、ここの処理は何も動かない
+const FX = {
+  comboMs: 8000, comboStep: 0.1, comboMax: 3, rainbowAt: 10,
+  judges: [   // off = ずれ ÷ 吸い付く範囲
+    { name: 'PERFECT', off: 0.25, pts: 300, gauge: 25 },
+    { name: 'GREAT', off: 0.6, pts: 200, gauge: 18 },
+    { name: 'GOOD', off: Infinity, pts: 100, gauge: 12 },
+  ],
+  feverMs: 15000, feverMul: 2, feverReach: 1.5,
+  conquerPts: 200,
+  attackMs: 60000, attackAddMs: 2000, attackLeftPts: 100,
+  maxParticles: 260,
+};
+// 世界全体の「地域」。国の分け方は地域別セット(data/*.json)と同じ。ロシアは地域別に無いのでヨーロッパに入れる
+const WORLD_REGIONS = {
+  asia_east: 'IDN KHM THA PHL BRN VNM MYS MMR MNG LAO CHN PRK TWN JPN TLS KOR',
+  asia_west: 'AZE AFG ARE ARM YEM ISR IRQ IRN IND UZB OMN KAZ QAT CYP KGZ KWT SAU SYR GEO LKA TJK TKM TUR NPL BGD PAK PSX BTN JOR LBN',
+  europe: 'ISL IRL ALB GBR ITA UKR EST NLD AUT GRC HRV KOS CHE SWE ESP SVK SVN SRB CZE DNK DEU NOR HUN FIN FRA BGR BLR BEL BIH PRT POL MDA MNE LVA LTU LUX ROU MKD RUS',
+  africa: 'DZA AGO UGA EGY SWZ ETH ERI CMR CPV GAB GMB GHA GIN GNB KEN COG COD CIV ZMB SLE DJI ZWE SDN SEN SOM TZA TCD TUN TGO NGA NAM NER BFA BDI BEN BWA MDG MWI MLI MOZ MAR MRT LBY LBR RWA LSO CAF ZAF SDS SAH GNQ',
+  n_america: 'USA SLV CAN CUB GTM GRL CRI JAM TTO DOM NIC HTI BHS PAN BLZ HND MEX',
+  s_america: 'ARG URY ECU GUY COL SUR CHL PRY FRA_X BRA VEN PER BOL',
+  oceania: 'AUS WSM SLB NZL VUT PNG FJI',
+};
+const WORLD_REGION_OF = {};
+for (const k in WORLD_REGIONS) for (const id of WORLD_REGIONS[k].split(' ')) WORLD_REGION_OF[id] = k;
+
+const calm = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
+// 遊んだ時間(ms)。アプリを表示していない間は進まない
+const playMs = () => (G.hiddenAt ?? Date.now()) - G.start;
+const isFever = () => !!(G && G.fx && playMs() < G.fx.feverUntil);
+const attackLeft = () => FX.attackMs + G.fx.placed * FX.attackAddMs - playMs();
+const fxKind = () => attack ? 'attack' : 'full';
+const fxKey = (set) => `dopa.${set.key}.${level}.${fxKind()}`;
+const pts = (n) => `${n.toLocaleString('ja-JP')}点`;
+
+function fxGroup(p) {
+  if (G.set.key === 'jp') return p.r;
+  if (G.set.key === 'world') return WORLD_REGION_OF[p.id];
+  return 'all';
+}
+function fxGroupTitle(key) {
+  if (key === 'all') return G.set.title;
+  if (G.set.key === 'jp') return G.data.regions[key];
+  return GROUPS[1].sets.find((s) => s.key === key).title;
+}
+
+function fxStart() {
+  G.fx = { attack, score: 0, combo: 0, maxCombo: 0, lastAt: -Infinity, gauge: 0, feverUntil: 0, fever: false,
+           placed: 0, conquered: new Set(), timers: new Set(), tick: null,
+           maxDiag: Math.max(...G.pieces.map((p) => Math.hypot(p.b[2], p.b[3]))) };
+  $('hud').hidden = false; $('play').classList.add('dopa');
+  G.fx.tick = setInterval(fxTick, 100);
+  fxTick();
+  audioOn(); bgmStart();
+}
+// 遊び終わり。残りの火花や制覇の演出は最後まで見せる
+function fxEnd() {
+  clearInterval(G.fx.tick);
+  G.fx.feverUntil = 0; G.fx.fever = false;
+  $('board-wrap').classList.remove('fever', 'rainbow');
+  $('timer').classList.remove('hurry');
+  bgmStop();
+}
+// 画面を離れる・始めなおすときの片付け
+function fxStop() {
+  if (G && G.fx) { fxEnd(); for (const t of G.fx.timers) clearTimeout(t); }
+  particles.length = 0;
+  for (const e of document.querySelectorAll('.judge, .banner')) e.remove();
+  clear('layer-gold');
+  $('hud').hidden = true; $('play').classList.remove('dopa');
+}
+function fxLater(fn, ms) {
+  const fx = G.fx, t = setTimeout(() => { fx.timers.delete(t); fn(); }, ms);
+  fx.timers.add(t);
+}
+
+function fxTick() {
+  const fx = G.fx;
+  if (G.finished) return;
+  if (fx.fever && !isFever()) { fx.fever = false; fx.gauge = 0; }
+  if (fx.combo && playMs() - fx.lastAt > FX.comboMs) fx.combo = 0;
+  if (fx.attack) {
+    const left = Math.max(0, attackLeft());
+    $('timer').textContent = fmtTime(Math.ceil(left / 1000));
+    $('timer').classList.toggle('hurry', left <= 10000);
+    if (left <= 0) { timeUp(); return; }
+  }
+  fxHud();
+}
+function fxHud() {
+  const fx = G.fx, now = playMs();
+  $('hud-score').textContent = pts(fx.score);
+  $('hud-combo').textContent = fx.combo > 1 ? `${fx.combo}コンボ` : '';
+  $('hud-combo-left').style.width = fx.combo ? `${Math.max(0, 1 - (now - fx.lastAt) / FX.comboMs) * 100}%` : '0';
+  $('hud-gauge-fill').style.width = `${fx.fever ? Math.max(0, fx.feverUntil - now) / FX.feverMs * 100 : fx.gauge}%`;
+  $('hud-gauge-text').textContent = fx.fever ? 'フィーバー中 得点2倍' : 'フィーバー';
+  $('board-wrap').classList.toggle('fever', fx.fever);
+  $('board-wrap').classList.toggle('rainbow', fx.combo >= FX.rainbowAt);
+}
+
+// 1枚はまったときに place() から呼ばれる。off = ずれ ÷ 吸い付く範囲
+function fxPlaced(p, off) {
+  const fx = G.fx, now = playMs();
+  const judge = p.hints ? FX.judges[2] : FX.judges.find((j) => off <= j.off);
+  const fever = isFever();
+  fx.placed++;
+  fx.combo = now - fx.lastAt <= FX.comboMs ? fx.combo + 1 : 1;
+  fx.maxCombo = Math.max(fx.maxCombo, fx.combo);
+  fx.lastAt = now;
+  const mul = Math.min(FX.comboMax, 1 + FX.comboStep * (fx.combo - 1)) * (fever ? FX.feverMul : 1);
+  const got = Math.round(judge.pts * mul);
+  fx.score += got;
+
+  const size = Math.sqrt(Math.hypot(p.b[2], p.b[3]) / fx.maxDiag);   // 0〜1。いちばん大きいピースが1
+  burst(p, 14 + Math.round(40 * size), 0.6 + size);
+  shake(size);
+  playSnap(size, fx.combo, judge);
+  try { navigator.vibrate?.(Math.round(12 + 40 * size)); } catch {}
+  showJudge(p, judge.name, `+${got}${fx.attack ? '  +2秒' : ''}`);
+
+  if (!fever) {
+    fx.gauge = Math.min(100, fx.gauge + judge.gauge);
+    if (fx.gauge >= 100 && G.placedCount < G.pieces.length) {
+      fx.fever = true; fx.feverUntil = now + FX.feverMs;
+      banner('フィーバー！', 'is-fever', p);
+      playRise();
+    }
+  }
+  const key = fxGroup(p);
+  const group = G.pieces.filter((q) => fxGroup(q) === key);
+  if (!fx.conquered.has(key) && group.every((q) => q.placed)) { fx.conquered.add(key); conquer(p, key, group); }
+  fxHud();
+}
+
+// 地方制覇: 最後の1枚から隣へ順に爆発して、地方全体が金色に光る。つながっていない島は最後
+function conquer(from, key, group) {
+  const bonus = FX.conquerPts * group.length;
+  G.fx.score += bonus;
+  const inGroup = new Set(group), order = [from], seen = new Set(order);
+  for (let i = 0; i < order.length; i++) {
+    for (const k of order[i].n) {
+      const q = G.pieces[k];
+      if (inGroup.has(q) && !seen.has(q)) { seen.add(q); order.push(q); }
+    }
+  }
+  for (const q of group) if (!seen.has(q)) order.push(q);
+  const gap = Math.min(90, 1400 / order.length), total = gap * order.length;
+  order.forEach((q, i) => fxLater(() => {
+    const e = el('path', { d: q.d, class: 'gold', 'fill-rule': 'evenodd' }, $('layer-gold'));
+    burst(q, 10, 0.9, true);
+    if (i % 2 === 0) tone(392 * Math.pow(2, Math.min(24, i) / 12), { type: 'triangle', dur: 0.14, vol: 0.12 });
+    fxLater(() => { e.classList.add('fade'); fxLater(() => e.remove(), 700); }, total - gap * i + 900);
+  }, 180 + gap * i));
+  banner(`${fxGroupTitle(key)} 制覇！ +${bonus.toLocaleString('ja-JP')}`, 'is-conquer', from);
+}
+
+// 60秒アタックの時間切れ。運んでいる途中のピースは元に戻す
+function timeUp() {
+  if (drag) {
+    drag.card.classList.remove('lifted');
+    if (drag.p.loose) drag.p.loose.g.removeAttribute('visibility');
+    clear('layer-drag');
+    drag = null;
+  }
+  touches.clear(); pinch = null; pick = null;
+  peekTray(false);
+  finish();
+}
+
+// ---- 見た目
+function toScreen([x, y]) {
+  const pt = svg.createSVGPoint(); pt.x = x; pt.y = y;
+  const p = pt.matrixTransform(svg.getScreenCTM()), r = $('board-wrap').getBoundingClientRect();
+  return { x: p.x - r.left, y: p.y - r.top, w: r.width, h: r.height };
+}
+function showJudge(p, name, sub) {
+  const at = toScreen(p.c);
+  const d = document.createElement('div');
+  for (const e of document.querySelectorAll('.judge')) e.remove();   // 続けて置いたときに文字を重ねない
+  d.className = `judge ${name.toLowerCase()}`;
+  d.innerHTML = '<b></b><small></small>';
+  d.firstChild.textContent = name; d.lastChild.textContent = sub;
+  d.style.left = `${Math.min(Math.max(at.x, 70), at.w - 70)}px`;
+  d.style.top = `${Math.min(Math.max(at.y - 34, 110), at.h - 20)}px`;
+  $('board-wrap').appendChild(d);
+  setTimeout(() => d.remove(), 900);
+}
+// 置いたピース(p)の判定と重ならないよう、地図の上下の反対側に出す
+function banner(text, cls, p) {
+  for (const e of document.querySelectorAll(`.banner.${cls}`)) e.remove();
+  const at = toScreen(p.c);
+  const d = document.createElement('div');
+  d.className = `banner ${cls}`; d.textContent = text;
+  d.style.top = `${at.h * (at.y - 34 < at.h / 2 ? 0.74 : 0.32) + (cls === 'is-conquer' ? 38 : 0)}px`;
+  $('board-wrap').appendChild(d);
+  setTimeout(() => d.remove(), 1800);
+}
+// 地図の層だけを揺らす。svg ごと揺らすと getScreenCTM がずれて、運んでいるピースの位置が狂う
+function shake(size) {
+  if (calm()) return;
+  const a = (2 + 9 * size) / scale(), f = (x, y) => ({ transform: `translate(${x * a}px, ${y * a}px)` });
+  $('shake').animate([f(0, 0), f(-1, 0.6), f(0.8, -0.7), f(-0.5, -0.4), f(0.3, 0.3), f(0, 0)], { duration: 160 + 200 * size });
+}
+
+const particles = [];
+let fxFrame = null, fxPrev = 0;
+function burst(p, n, power, gold) {
+  const cv = $('fx-canvas'), at = toScreen(p.c), s = scale();
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  const W = Math.round(at.w * dpr), H = Math.round(at.h * dpr);
+  if (cv.width !== W || cv.height !== H) { cv.width = W; cv.height = H; }
+  if (calm()) n = Math.ceil(n / 3);
+  n = Math.min(n, FX.maxParticles - particles.length);
+  const rx = Math.min(p.b[2] * s * 0.3, 90), ry = Math.min(p.b[3] * s * 0.3, 90);
+  for (let i = 0; i < n; i++) {
+    const a = Math.random() * Math.PI * 2, v = (60 + Math.random() * 220) * power;
+    particles.push({
+      x: at.x + (Math.random() * 2 - 1) * rx, y: at.y + (Math.random() * 2 - 1) * ry,
+      vx: Math.cos(a) * v, vy: Math.sin(a) * v - 80 * power,
+      r: 2 + Math.random() * 4, life: 1, fade: 1.1 + Math.random() * 0.9,
+      color: gold ? (i % 3 ? '#ffc928' : '#fff3b0') : isFever() ? `hsl(${Math.random() * 360} 90% 58%)`
+        : i % 4 ? COLORS[p.color] : '#fffdf8',
+    });
+  }
+  if (fxFrame == null && particles.length) { fxPrev = performance.now(); fxFrame = requestAnimationFrame(drawParticles); }
+}
+function drawParticles(now) {
+  const cv = $('fx-canvas'), ctx = cv.getContext('2d'), dt = Math.min(0.05, Math.max(0, (now - fxPrev) / 1000));
+  fxPrev = now;
+  const dpr = Math.min(2, window.devicePixelRatio || 1);
+  ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+  ctx.clearRect(0, 0, cv.width, cv.height);
+  for (let i = particles.length - 1; i >= 0; i--) {
+    const q = particles[i];
+    q.life -= q.fade * dt;
+    if (q.life <= 0) { particles[i] = particles[particles.length - 1]; particles.pop(); continue; }
+    q.vy += 520 * dt; q.x += q.vx * dt; q.y += q.vy * dt;
+    ctx.globalAlpha = Math.min(1, q.life * 1.6);
+    ctx.fillStyle = q.color;
+    ctx.fillRect(q.x - q.r, q.y - q.r, q.r * 2, q.r * 2);
+  }
+  fxFrame = particles.length ? requestAnimationFrame(drawParticles) : null;
+}
+
+// ---- 音(すべてその場で合成。使えない端末では何もしない)
+const audio = { ctx: null, out: null, noise: null, bgm: null, next: 0, step: 0 };
+function audioOn() {
+  if (!sound || !dopa || document.hidden) return;
+  try {
+    if (!audio.ctx) {
+      const C = window.AudioContext || window.webkitAudioContext;
+      if (!C) return;
+      const c = audio.ctx = new C();
+      audio.out = c.createGain(); audio.out.gain.value = 0.7;
+      audio.out.connect(c.createDynamicsCompressor()).connect(c.destination);
+      audio.noise = c.createBuffer(1, Math.round(c.sampleRate * 0.05), c.sampleRate);
+      const d = audio.noise.getChannelData(0);
+      for (let i = 0; i < d.length; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / d.length, 3);
+    }
+    if (audio.ctx.state !== 'running') audio.ctx.resume().catch(() => {});
+  } catch { audio.ctx = null; }
+}
+const canPlay = () => sound && audio.ctx && audio.ctx.state === 'running';
+// at = 鳴らす時刻(省略で今すぐ)、to = 終わりの高さ
+function tone(freq, { type = 'sine', dur = 0.2, vol = 0.2, at = 0, to = freq } = {}) {
+  if (!canPlay()) return;
+  const c = audio.ctx, t = Math.max(c.currentTime, at), o = c.createOscillator(), g = c.createGain();
+  o.type = type;
+  o.frequency.setValueAtTime(freq, t); o.frequency.exponentialRampToValueAtTime(to, t + dur);
+  g.gain.setValueAtTime(vol, t); g.gain.exponentialRampToValueAtTime(0.001, t + dur);
+  o.connect(g).connect(audio.out);
+  o.start(t); o.stop(t + dur);
+}
+const SCALE = [0, 2, 4, 5, 7, 9, 11];
+function playSnap(size, combo, judge) {
+  if (!canPlay()) return;
+  const c = audio.ctx, n = c.createBufferSource(), g = c.createGain();
+  n.buffer = audio.noise; g.gain.value = 0.5;
+  n.connect(g).connect(audio.out); n.start();
+  tone(260 - 170 * size, { dur: 0.12 + 0.3 * size, vol: 0.25 + 0.35 * size, to: 45 });
+  // コンボが続くとドレミファソラシドと上がっていく(3オクターブまで)
+  const k = Math.min(combo - 1, 20), f = 523.25 * Math.pow(2, (SCALE[k % 7] + 12 * Math.floor(k / 7)) / 12);
+  tone(f, { type: 'triangle', dur: 0.28, vol: 0.22 });
+  if (judge.name === 'PERFECT') tone(f * 1.5, { type: 'triangle', dur: 0.32, vol: 0.14, at: c.currentTime + 0.07 });
+}
+function playRise() {
+  if (!canPlay()) return;
+  [0, 4, 7, 12, 16].forEach((d, i) => tone(523.25 * Math.pow(2, d / 12),
+    { type: 'square', dur: 0.16, vol: 0.08, at: audio.ctx.currentTime + 0.1 + i * 0.07 }));
+}
+const BASS = [0, 0, 7, 0, 5, 5, 7, 7], ARP = [12, 16, 19, 24, 19, 16, 12, 19];
+function bgmStart() {
+  bgmStop();
+  if (!sound) return;
+  audio.step = 0; audio.next = 0;
+  audio.bgm = setInterval(() => {
+    if (!canPlay()) return;
+    const now = audio.ctx.currentTime;
+    if (audio.next < now) audio.next = now + 0.02;
+    while (audio.next < now + 0.15) {
+      const s = audio.step++, f = (d, base) => base * Math.pow(2, d / 12);
+      if (s % 2 === 0) tone(f(BASS[(s >> 1) % 8], 65.4), { type: 'triangle', dur: 0.16, vol: 0.16, at: audio.next });
+      tone(f(ARP[s % 8], 130.8), { type: 'square', dur: 0.07, vol: 0.022, at: audio.next });
+      audio.next += isFever() ? 0.09 : 0.135;
+    }
+  }, 50);
+}
+function bgmStop() { clearInterval(audio.bgm); audio.bgm = null; }
+
+function renderSound() { $('sound').textContent = sound ? '音 ON' : '音 OFF'; $('sound').setAttribute('aria-pressed', String(sound)); }
+$('sound').addEventListener('click', () => {
+  sound = !sound; store.set('sound', sound); renderSound();
+  if (sound) { audioOn(); if (G && G.fx && !G.finished) bgmStart(); } else bgmStop();
+});
+// 音は最初にさわるまで鳴らせない。別のアプリから戻って止まっていたときも、次にさわったら鳴らしなおす
+for (const type of ['pointerdown', 'pointerup']) window.addEventListener(type, audioOn, true);
+document.addEventListener('visibilitychange', () => {
+  if (!audio.ctx) return;
+  if (document.hidden) audio.ctx.suspend().catch(() => {}); else audioOn();
+});
+renderSound();
+
 function goHome() {
+  fxStop();
   if (G) { clearInterval(G.tick); G = null; }
   $('play').hidden = true; $('done').hidden = true; $('home').hidden = false;
   renderHome();
