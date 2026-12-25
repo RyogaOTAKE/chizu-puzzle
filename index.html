@@ -127,7 +127,7 @@
   #board-wrap.rainbow::after { content: ''; position: absolute; inset: 0; pointer-events: none; border: 6px solid;
     border-image: linear-gradient(90deg, #ff5f6d, #ffb52e, #7ed957, #38b6ff, #a56bff, #ff5f6d) 1; animation: hue 3s linear infinite; }
   @keyframes hue { to { filter: hue-rotate(360deg) } }
-  .gold { fill: #ffcf33; stroke: #fff6cf; stroke-width: 1.2; transition: opacity .6s; }
+  .gold { pointer-events: none; fill: #ffcf33; stroke: #fff6cf; stroke-width: 1.2; transition: opacity .6s; }
   .gold.fade { opacity: 0; }
   .judge, .banner { position: absolute; transform: translate(-50%, -50%); pointer-events: none; text-align: center; white-space: nowrap;
     font-weight: 800; text-shadow: 0 0 3px #fff, 0 0 3px #fff, 0 0 6px #fff; animation: pop .9s ease-out both; }
@@ -155,6 +155,10 @@
   #done .head { display: flex; align-items: baseline; gap: 8px; flex-wrap: wrap; }
   #done h2 { margin: 0; color: var(--accent); font-size: 1.15rem; }
   #done .sub { font-size: 0.8rem; color: var(--muted); }
+  #trivia { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+  #trivia .line { display: flex; align-items: center; justify-content: space-between; }
+  #trivia b { color: var(--accent); font-size: 0.9rem; }
+  #trivia p { margin: 2px 0 0; min-height: 4.35em; font-size: 0.85rem; line-height: 1.45; }
   #done .row { display: flex; gap: 8px; margin-top: 8px; }
   #done .row button { flex: 1 1 auto; white-space: nowrap; font-size: 0.875rem; padding: 10px 6px; border-radius: 10px; border: 1px solid var(--line);
     background: var(--bg); cursor: pointer; }
@@ -241,6 +245,10 @@
       <span class="sub" id="done-title"></span>
     </div>
     <div class="sub"><span id="done-stats"></span> <span id="done-best"></span></div>
+    <div id="trivia" hidden>
+      <div class="line"><b id="trivia-name"></b><button class="icon-btn" id="trivia-next">つぎ</button></div>
+      <p id="trivia-text" aria-live="polite"></p>
+    </div>
     <div class="row">
       <button id="done-home">えらびなおす</button>
       <button id="done-share">共有</button>
@@ -253,6 +261,7 @@
 <script>
 'use strict';
 const DATA_VER = 2;
+const TRIVIA_VER = 1;   // data/trivia.json を直したら上げる
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 // ---------------------------------------------------------------- セット
@@ -385,9 +394,9 @@ $('dopa-kinds').addEventListener('click', (e) => {
 
 // ---------------------------------------------------------------- データ
 const cache = {};
-async function loadFile(file) {
+async function loadFile(file, ver = DATA_VER) {
   if (!cache[file]) {
-    const r = await fetch(`data/${file}.json?v=${DATA_VER}`);
+    const r = await fetch(`data/${file}.json?v=${ver}`);
     if (!r.ok) throw new Error(`地図データを読めませんでした (${r.status})`);
     cache[file] = await r.json();
   }
@@ -445,6 +454,7 @@ async function startGame(set) {
         elapsed: 0, tick: null, finished: false, fx: null,
         hiddenAt: document.hidden ? Date.now() : null };
 
+  loadFile('trivia', TRIVIA_VER).catch(() => {});   // 終わったときにすぐ出せるよう、先に読んでおく
   $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false; $('hint').hidden = false;
   $('play-title').textContent = set.title;
   setView(home);
@@ -752,7 +762,7 @@ function boardUp(e) {
     // pointer capture 中は e.target が svg 自身になるので、指の下の要素を引き直す
     const under = document.elementFromPoint(e.clientX, e.clientY);
     const hit = under && under.closest && under.closest('[data-k]');
-    if (hit) { const p = G.pieces[+hit.dataset.k]; flashLabel(p, 1500); }
+    if (hit) { const p = G.pieces[+hit.dataset.k]; flashLabel(p, 1500); if (G.finished) showTrivia(p); }
   }
 }
 svg.addEventListener('pointerup', boardUp);
@@ -921,14 +931,44 @@ function finish() {
   $('done-head').textContent = G.placedCount === G.pieces.length ? 'かんせい！' : 'タイムアップ！';
   $('done-title').textContent = `${G.set.title}(${LEVELS[level].name})`;
   if (G.fx) finishFx(); else finishNormal(time);
+  startTrivia();
   // 一覧をしまって地図を広げ、全体が見えるところまでゆっくり引いてから操作を返す
   const game = G, quick = game.fx && game.fx.attack;   // 60秒アタックはすぐ再戦できるよう短くする
   setTimeout(() => {
     if (G !== game) return;
     $('tray-space').hidden = true; $('hint').hidden = true;
+    G.home = doneView(G.home);
     animateView(G.home, quick ? 350 : 900, () => { $('done').hidden = false; });
   }, quick ? 300 : 700);
 }
+// ---------------------------------------------------------------- 豆知識
+// 出すのは、はめたピースだけ(時間切れのとき、残りの答えを明かさない)。ヒントを使ったものから先に出す
+async function startTrivia() {
+  const game = G;
+  $('trivia').hidden = true;
+  let all;
+  try { all = await loadFile('trivia', TRIVIA_VER); } catch { return; }   // 読めなければ出さないだけ
+  if (G !== game) return;
+  game.trivia = all;
+  game.triviaOrder = shuffle(game.pieces.filter((p) => p.placed && all[p.id])).sort((a, b) => (b.hints > 0) - (a.hints > 0));
+  game.triviaAt = 0;
+  if (game.triviaOrder.length) showTrivia(game.triviaOrder[0]);
+}
+// 同じ場所では、続けて遊んでも順に別の話を出す(何本目まで出したかを端末に覚えておく)
+function showTrivia(p) {
+  const list = G.trivia && G.trivia[p.id];
+  if (!list) return;
+  const seen = store.get('trivia', {}), i = (seen[p.id] || 0) % list.length;
+  seen[p.id] = i + 1; store.set('trivia', seen);
+  $('trivia-name').textContent = p.name;
+  $('trivia-text').textContent = list[i];
+  $('trivia').hidden = false;
+}
+$('trivia-next').addEventListener('click', () => {
+  G.triviaAt = (G.triviaAt + 1) % G.triviaOrder.length;
+  showTrivia(G.triviaOrder[G.triviaAt]);
+});
+
 function finishNormal(time) {
   const key = `best.${G.set.key}.${level}`;
   const best = store.get(key, null);
@@ -950,6 +990,15 @@ function finishFx() {
   $('done-best').textContent = isBest ? 'ベスト記録！' : best ? `ベスト ${pts(best.score)}` : '';
 }
 
+// 完成パネルに隠れない所(パネルより上)に地図全体が収まる表示範囲
+function doneView(v) {
+  $('done').style.visibility = 'hidden'; $('done').hidden = false;   // 高さを測る
+  const top = $('done').getBoundingClientRect().top;
+  $('done').hidden = true; $('done').style.visibility = '';
+  const r = svg.getBoundingClientRect(), free = top - r.top;
+  const k = Math.min(r.width / v.w, free / v.h);
+  return { x: v.x + v.w / 2 - r.width / k / 2, y: v.y + v.h / 2 - free / k / 2, w: r.width / k, h: r.height / k };
+}
 function animateView(to, ms, done) {
   const from = { ...G.view }, t0 = performance.now(), game = G;
   const ease = (t) => 1 - Math.pow(1 - t, 3);
