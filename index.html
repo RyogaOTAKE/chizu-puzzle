@@ -22,7 +22,8 @@
 
   /* ---------- 選ぶ画面 ---------- */
   #home { height: 100%; overflow: auto; padding: calc(16px + env(safe-area-inset-top)) 16px 32px; }
-  #home h1 { margin: 4px 0 16px; font-size: 1.4rem; letter-spacing: 0.08em; color: var(--accent); }
+  #home header { display: flex; align-items: center; justify-content: space-between; margin: 4px 0 16px; }
+  #home h1 { margin: 0; font-size: 1.4rem; letter-spacing: 0.08em; color: var(--accent); }
   .group h2 { margin: 22px 0 8px; font-size: 0.95rem; color: var(--muted); font-weight: 600; }
   .sets { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
   .set-btn { text-align: left; padding: 12px; border-radius: 12px; border: 1px solid var(--line);
@@ -155,8 +156,9 @@
   #done h2 { margin: 0; color: var(--accent); font-size: 1.15rem; }
   #done .sub { font-size: 0.8rem; color: var(--muted); }
   #done .row { display: flex; gap: 8px; margin-top: 8px; }
-  #done .row button { flex: 1; padding: 8px; border-radius: 10px; border: 1px solid var(--line);
+  #done .row button { flex: 1 1 auto; white-space: nowrap; font-size: 0.875rem; padding: 10px 6px; border-radius: 10px; border: 1px solid var(--line);
     background: var(--bg); cursor: pointer; }
+  #done .row #done-share { flex-basis: 6em; }   /* 「コピー済み」に変わっても幅が動かないように */
   #done .row button.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
   #error { padding: 16px; color: var(--bad); }
 </style>
@@ -164,7 +166,10 @@
 <body>
 
 <main id="home">
-  <h1>ちずパズル</h1>
+  <header>
+    <h1>ちずパズル</h1>
+    <button class="icon-btn" id="share-app">共有</button>
+  </header>
   <div class="opts">
     <div class="opt-label">むずかしさ</div>
     <div class="seg" id="levels">
@@ -238,6 +243,7 @@
     <div class="sub"><span id="done-stats"></span> <span id="done-best"></span></div>
     <div class="row">
       <button id="done-home">えらびなおす</button>
+      <button id="done-share">共有</button>
       <button id="done-again" class="primary">もういちど</button>
     </div>
   </div>
@@ -1290,6 +1296,26 @@ $('back').addEventListener('click', () => {
   if (G && !G.finished && G.placedCount > 0 && !confirm('やめて えらびなおしますか？')) return;
   goHome();
 });
+// ---------------------------------------------------------------- 共有
+const SHARE_URL = 'https://chizu.ryogaotake.com/';
+// 端末の共有メニューを開く。使えないブラウザではコピーして、ボタンの文字で知らせる
+async function share(btn, text) {
+  if (navigator.share) {
+    try { await navigator.share({ text, url: SHARE_URL }); return; }
+    catch (err) { if (err.name === 'AbortError' || err.name === 'InvalidStateError') return; }   // 閉じた・すでに開いている
+  }
+  try { await navigator.clipboard.writeText(`${text}\n${SHARE_URL}`); }
+  catch { prompt('コピーして共有してください', `${text} ${SHARE_URL}`); return; }
+  btn.textContent = 'コピー済み';
+  setTimeout(() => { btn.textContent = '共有'; }, 1600);
+}
+function resultText() {
+  const mode = G.fx ? `・ドパガキモード${G.fx.attack ? ' 60秒アタック' : ''}` : '';
+  return `ちずパズル「${G.set.title}」(${LEVELS[level].name}${mode})${$('done-head').textContent}\n${$('done-stats').textContent}`;
+}
+$('share-app').addEventListener('click', (e) => share(e.currentTarget, 'ちずパズル - 都道府県と世界の国の地図パズル'));
+$('done-share').addEventListener('click', (e) => share(e.currentTarget, resultText()));
+
 $('done-home').addEventListener('click', goHome);
 $('done-again').addEventListener('click', () => startGame(G.set));
 
