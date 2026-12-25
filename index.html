@@ -107,6 +107,22 @@
     stroke: #fffdf8; stroke-width: 3; text-anchor: middle; dominant-baseline: middle; pointer-events: none; }
   path, circle { vector-effect: non-scaling-stroke; }
 
+  /* ---------- 陸路の旅 ---------- */
+  #trip { position: absolute; left: 8px; right: 8px; top: 8px; pointer-events: none; text-align: center;
+    background: rgba(255, 253, 248, 0.92); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px 6px; }
+  #trip b { display: block; font-size: 0.95rem; }
+  #trip span { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
+  #play.trip #toast { top: 68px; }
+  #layer-trip { pointer-events: none; }
+  .trip-dot { fill: var(--accent); stroke: #fffdf8; stroke-width: 2; }
+  .trip-dot.goal { fill: var(--bad); }
+  .route { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; animation: leg .3s ease-out both; }
+  .route.best { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 2 6; }
+  @keyframes leg { from { opacity: 0 } to { opacity: 1 } }
+  .missed { fill: rgba(209, 73, 91, 0.12); stroke: var(--bad); stroke-width: 1; }
+  #done-best { display: inline-block; }
+  #done-route { margin: 6px 0 0; font-size: 0.8rem; line-height: 1.45; }
+
   /* ---------- ドパガキモード ---------- */
   #hud { position: absolute; left: 8px; right: 8px; top: 8px; display: flex; align-items: flex-start; gap: 8px; pointer-events: none; }
   #hud .main { flex: 1; min-width: 0; background: rgba(255, 253, 248, 0.92); border: 1px solid var(--line); border-radius: 10px; padding: 5px 10px 7px; }
@@ -215,6 +231,7 @@
         <g id="layer-gold"></g>
       </g>
       <g id="layer-loose"></g>
+      <g id="layer-trip"></g>
       <g id="layer-hint"></g>
       <g id="layer-label"></g>
       <g id="layer-drag"></g>
@@ -228,6 +245,7 @@
       </div>
       <button class="icon-btn" id="sound"></button>
     </div>
+    <div id="trip" hidden><b id="trip-goal"></b><span id="trip-count"></span></div>
     <div id="toast"></div>
   </div>
   <div id="tray-space">
@@ -245,6 +263,7 @@
       <span class="sub" id="done-title"></span>
     </div>
     <div class="sub"><span id="done-stats"></span> <span id="done-best"></span></div>
+    <p id="done-route" hidden></p>
     <div id="trivia" hidden>
       <div class="line"><b id="trivia-name"></b><button class="icon-btn" id="trivia-next">つぎ</button></div>
       <p id="trivia-text" aria-live="polite"></p>
@@ -284,6 +303,13 @@ const GROUPS = [
     { key: 'n_america', file: 'n_america', title: '北・中央アメリカ' },
     { key: 's_america', file: 's_america', title: '南アメリカ' },
     { key: 'oceania', file: 'oceania', title: 'オセアニア' },
+  ]},
+  // trip = 出発から目的まで、国境をいくつ越える問題を出すか(国の数は+1)
+  { title: '陸路の旅', help: '出発の国から目的の国まで、隣り合う国をつなぎます。海はわたれません。できるだけ少ない国で着こう。', sets: [
+    { key: 'trip-world', file: 'world', title: '世界全体', wide: true, trip: [5, 9] },
+    { key: 'trip-europe', file: 'europe', title: 'ヨーロッパ', trip: [3, 6] },
+    { key: 'trip-asia_west', file: 'asia_west', title: '南・中央・西アジア', trip: [3, 6] },
+    { key: 'trip-africa', file: 'africa', title: 'アフリカ', trip: [3, 7] },
   ]},
 ];
 const LEVELS = {
@@ -364,6 +390,12 @@ function renderHome() {
     sec.innerHTML = `<h2></h2><div class="sets"></div>`;
     sec.querySelector('h2').textContent = g.title;
     const box = sec.querySelector('.sets');
+    if (g.help) {
+      const p = document.createElement('p');
+      p.className = 'opt-help'; p.style.margin = '0 0 8px';
+      p.textContent = g.help + (dopa ? 'ドパガキモードの演出は付きません。' : '');
+      box.before(p);
+    }
     for (const s of g.sets) {
       const b = document.createElement('button');
       b.className = 'set-btn' + (s.wide ? ' wide' : '');
@@ -372,7 +404,9 @@ function renderHome() {
       b.querySelector('b').textContent = s.title;
       const sm = b.querySelector('small');
       const top = dopa && store.get(fxKey(s), null);
-      if (top) { sm.className = 'best'; sm.textContent = `ベスト ${pts(top.score)}`; }
+      const trips = s.trip && store.get(tripKey(s), null);
+      if (s.trip) { sm.textContent = trips ? `最短で到着 ${trips.best}回 / ${trips.n}回` : `${s.trip[0] + 1}〜${s.trip[1] + 1}か国の旅`; if (trips) sm.className = 'best'; }
+      else if (top) { sm.className = 'best'; sm.textContent = `ベスト ${pts(top.score)}`; }
       else if (best && !dopa) { sm.className = 'best'; sm.textContent = `ベスト ${fmtTime(best.time)}・${countText(best)}`; }
       else sm.textContent = COUNTS[s.key] ? `${COUNTS[s.key]}ピース` : 'まだ';
       b.addEventListener('click', () => startGame(s));
@@ -416,8 +450,8 @@ function el(name, attrs, parent) {
 function clear(id) { const g = $(id); while (g.firstChild) g.firstChild.remove(); return g; }
 
 async function startGame(set) {
-  let data;
-  try { data = await loadFile(set.file); }
+  let data, world;
+  try { data = await loadFile(set.file); if (set.trip) world = await loadFile('world'); }
   catch (err) { alert(err.message); return; }
   // このセットのピースを選び、隣どうしの関係をセット内の添字に付け替える
   const idx = [];
@@ -446,22 +480,32 @@ async function startGame(set) {
     x1 = Math.max(x1, p.b[0] + p.b[2]); y1 = Math.max(y1, p.b[1] + p.b[3]);
   }
   const mx = (x1 - x0) * 0.06, my = (y1 - y0) * 0.06;
-  const home = { x: x0 - mx, y: y0 - my, w: x1 - x0 + 2 * mx, h: y1 - y0 + 2 * my };
+  let home = { x: x0 - mx, y: y0 - my, w: x1 - x0 + 2 * mx, h: y1 - y0 + 2 * my };
+  const trip = set.trip ? makeTrip(set, pieces, world) : null;
 
   fxStop();
   if (G) clearInterval(G.tick);
-  G = { set, data, pieces, home, view: { ...home }, placedCount: 0, hints: 0, last: null, start: Date.now(),
+  // deck = 置き場に並べるピース。陸路の旅では、道すじに関わりそうな国だけにしぼる
+  G = { set, data, pieces, deck: trip ? trip.deck : pieces, trip, home, view: { ...home }, placedCount: 0, hints: 0, last: null, start: Date.now(),
         elapsed: 0, tick: null, finished: false, fx: null,
         hiddenAt: document.hidden ? Date.now() : null };
 
   loadFile('trivia', TRIVIA_VER).catch(() => {});   // 終わったときにすぐ出せるよう、先に読んでおく
   $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false; $('hint').hidden = false;
-  $('play-title').textContent = set.title;
+  $('play-title').textContent = trip ? '陸路の旅' : set.title;
+  $('trip').hidden = !trip; $('play').classList.toggle('trip', !!trip);
+  $('done-again').textContent = trip ? 'つぎの旅' : 'もういちど';
+  if (trip) {
+    $('trip-goal').textContent = `${trip.from.name} → ${trip.to.name}`;
+    updateStats();   // 上の帯の高さを決めてから、その下に収める
+    home = G.home = tripView(tripBox(trip.ways));
+  }
   setView(home);
-  setView(startView(home));
+  if (!trip) setView(startView(home));
   drawBoard();
+  if (trip) { tripMarks(); for (const p of [trip.from, trip.to]) { p.rot = 0; place(p, false); } }
   // むずかしい・最難関: 候補から選んだ1枚を最初から置いておき、そこから隣をつないでいく
-  if (isBlind()) {
+  if (isBlind() && !trip) {
     const anchor = pickStart(set, pieces, order[0]);
     anchor.rot = 0;
     place(anchor, false);
@@ -473,7 +517,7 @@ async function startGame(set) {
   buildTray();
   updateStats();
   G.tick = setInterval(() => { if (!G.finished && G.hiddenAt == null) { G.elapsed = Math.floor((Date.now() - G.start) / 1000); if (!G.fx || !G.fx.attack) $('timer').textContent = fmtTime(G.elapsed); } }, 500);
-  if (dopa) fxStart();
+  if (dopa && !trip) fxStart();
 }
 
 // アプリが見えていない間(別のアプリ・画面オフ)は時間を止める。戻ったら隠れていたぶん開始時刻をずらす
@@ -484,7 +528,7 @@ document.addEventListener('visibilitychange', () => {
 });
 
 function drawBoard() {
-  for (const id of ['layer-bg', 'layer-ghost', 'layer-placed', 'layer-loose', 'layer-hint', 'layer-label', 'layer-drag']) clear(id);
+  for (const id of ['layer-bg', 'layer-ghost', 'layer-placed', 'layer-loose', 'layer-trip', 'layer-hint', 'layer-label', 'layer-drag']) clear(id);
   const bg = $('layer-bg'), ghost = $('layer-ghost');
   if (!isBlind() && G.data.bg) el('path', { d: G.data.bg, class: 'bg', 'fill-rule': 'evenodd' }, bg);
   if (level === 'normal') {
@@ -499,7 +543,7 @@ function shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.fl
 
 function buildTray() {
   const tray = clear('tray');
-  const rest = shuffle(G.pieces.filter((p) => !p.placed));
+  const rest = shuffle(G.deck.filter((p) => !p.placed));
   for (const p of rest) {
     const card = document.createElement('div');
     card.className = 'card';
@@ -542,7 +586,7 @@ function maxTrayRows() {
   const safe = parseFloat(getComputedStyle(tray).paddingBottom) - 9;
   const room = space.bottom - safe - 28 - $('bar').getBoundingClientRect().bottom - 56;   // 上に地図を少し残す
   const cols = Math.max(1, Math.floor((space.width - 8) / 92));
-  const need = Math.ceil(G.pieces.filter((p) => !p.placed && !p.loose).length / cols);   // 全部見える段数より広げない
+  const need = Math.ceil(G.deck.filter((p) => !p.placed && !p.loose).length / cols);   // 全部見える段数より広げない
   return Math.max(1, Math.min(Math.floor((room - ROW_PAD) / ROW_PX), need));
 }
 function setTrayHeight(px, rows) {
@@ -667,13 +711,17 @@ function tapLoose(p) {
 }
 
 function updateStats() {
-  $('progress').textContent = `${G.placedCount}/${G.pieces.length}`;
+  if (G.trip) {
+    $('progress').textContent = '';
+    $('trip-count').textContent = `いま ${G.placedCount}か国・最短 ${G.trip.best.length}か国`;
+  } else $('progress').textContent = `${G.placedCount}/${G.pieces.length}`;
 }
 
 // ---------------------------------------------------------------- 表示範囲(パン・ズーム)
 function setView(v) {
   G.view = v;
   svg.setAttribute('viewBox', `${v.x} ${v.y} ${v.w} ${v.h}`);
+  if (G.trip) tripMarks();
 }
 function scale() { return svg.getScreenCTM().a; }   // 画面px / 地図の単位
 function toData(cx, cy) {
@@ -885,7 +933,7 @@ function place(p, byUser, off = 0) {
     const miss = store.get('miss', {});
     if (p.hints) { miss[p.id] = (miss[p.id] || 0) + p.hints; store.set('miss', miss); }
     if (G.fx) fxPlaced(p, off);
-    if (G.placedCount === G.pieces.length) finish();
+    if (G.trip ? tripPath(G.pieces, G.trip.from, G.trip.to, (q) => q.placed) : G.placedCount === G.pieces.length) finish();
   }
 }
 
@@ -928,16 +976,18 @@ function finish() {
   clearInterval(G.tick);
   const time = Math.max(1, Math.round((Date.now() - G.start) / 1000));
   $('timer').textContent = fmtTime(time);
-  $('done-head').textContent = G.placedCount === G.pieces.length ? 'かんせい！' : 'タイムアップ！';
-  $('done-title').textContent = `${G.set.title}(${LEVELS[level].name})`;
-  if (G.fx) finishFx(); else finishNormal(time);
+  $('done-head').textContent = G.trip ? 'とうちゃく！' : G.placedCount === G.pieces.length ? 'かんせい！' : 'タイムアップ！';
+  $('done-title').textContent = `${G.trip ? tripTitle() : G.set.title}(${LEVELS[level].name})`;
+  $('done-route').hidden = true;
+  if (G.trip) finishTrip(time); else if (G.fx) finishFx(); else finishNormal(time);
   startTrivia();
   // 一覧をしまって地図を広げ、全体が見えるところまでゆっくり引いてから操作を返す
   const game = G, quick = game.fx && game.fx.attack;   // 60秒アタックはすぐ再戦できるよう短くする
   setTimeout(() => {
     if (G !== game) return;
     $('tray-space').hidden = true; $('hint').hidden = true;
-    G.home = doneView(G.home);
+    $('trip').hidden = true;
+    G.home = doneView(G.trip ? tripBox(G.pieces.filter((p) => p.placed || G.trip.best.includes(p))) : G.home);
     animateView(G.home, quick ? 350 : 900, () => { $('done').hidden = false; });
   }, quick ? 300 : 700);
 }
@@ -1010,6 +1060,114 @@ function animateView(to, ms, done) {
     if (t < 1) requestAnimationFrame(step); else if (done) done();
   };
   requestAnimationFrame(step);
+}
+
+// ---------------------------------------------------------------- 陸路の旅
+// G.trip = { from, to, best: 最短の道すじ(両端を含む), ways: 最短の道すじのどれかに入る国, deck }
+const TRIP_DECK = 24;       // 置き場に並べる枚数
+const TRIP_WAYS_MAX = 18;   // 最短の道すじに入る国が多すぎる問題は出さない(まぎれの国が入らなくなるため)
+// 地図データでは隣になっているが、実際には接していない(ザンビアとボツワナの国境が間を通る)
+const NOT_BORDER = ['NAM', 'ZWE'];
+// 飛び地(セウタ・メリリャ)では接しているが、この地図では海をはさむ。これで最短が変わる問題は出さない
+const ENCLAVE_BORDER = ['ESP', 'MAR'];
+const isPair = (pair, a, b) => pair.includes(a.id) && pair.includes(b.id);
+const tripKey = (set) => `trip.${set.key}.${level}`;
+const tripTitle = () => `${G.trip.from.name}→${G.trip.to.name}`;
+
+// from から各ピースまでに越える国境の数
+function tripDist(pieces, from, { ok = () => true, enclave = false } = {}) {
+  const dist = new Map([[from, 0]]), queue = [from];
+  for (const p of queue) {
+    const next = p.n.map((k) => pieces[k]).filter((q) => !isPair(NOT_BORDER, p, q));
+    if (enclave && ENCLAVE_BORDER.includes(p.id)) next.push(...pieces.filter((q) => q !== p && isPair(ENCLAVE_BORDER, p, q)));
+    for (const q of next) if (!dist.has(q) && ok(q)) { dist.set(q, dist.get(p) + 1); queue.push(q); }
+  }
+  return dist;
+}
+// ok を満たす国だけを通る最短の道すじ。つながらなければ null
+function tripPath(pieces, from, to, ok) {
+  const dist = tripDist(pieces, to, { ok });
+  if (!dist.has(from)) return null;
+  const path = [from];
+  while (path.at(-1) !== to) {
+    const p = path.at(-1);
+    path.push(shuffle(p.n.map((k) => pieces[k])).find((q) => dist.get(q) === dist.get(p) - 1 && !isPair(NOT_BORDER, p, q)));
+  }
+  return path;
+}
+// 出発と目的を選ぶ。地域の地図では、地域の外(ロシアなど)を通ると近道になる組を除く
+function makeTrip(set, pieces, world) {
+  const [min, max] = set.trip, last = store.get(`tripLast.${set.key}`, null);
+  const worldOf = new Map(world.pieces.map((p) => [p.id, p]));
+  for (const from of shuffle([...pieces])) {
+    const dist = tripDist(pieces, from), all = tripDist(world.pieces, worldOf.get(from.id), { enclave: true });
+    const goals = pieces.filter((q) => dist.get(q) >= min && dist.get(q) <= max && all.get(worldOf.get(q.id)) === dist.get(q));
+    for (const to of shuffle(goals)) {
+      const back = tripDist(pieces, to), len = dist.get(to), detour = (p) => dist.get(p) + back.get(p) - len;
+      const ways = pieces.filter((p) => detour(p) === 0);
+      if (ways.length > TRIP_WAYS_MAX || `${from.id}-${to.id}` === last) continue;
+      store.set(`tripLast.${set.key}`, `${from.id}-${to.id}`);
+      // 最短の国は必ず全部入れ、残りは寄り道の少ない国でうめる
+      const deck = shuffle(pieces.filter((p) => dist.has(p) && p !== from && p !== to)).sort((a, b) => detour(a) - detour(b)).slice(0, TRIP_DECK);
+      return { from, to, ways, deck, best: tripPath(pieces, from, to, () => true) };
+    }
+  }
+}
+
+// 国々が入る範囲。大きな国(ロシアなど)は中心のまわりだけを見る
+function tripBox(list) {
+  const cap = Math.max(...G.pieces.map((p) => p.b[0] + p.b[2])) * 0.07;
+  let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
+  for (const p of list) {
+    const [cx, cy] = center(p);   // 運ぶときに合わせる所なので、必ず入れる
+    x0 = Math.min(x0, cx, Math.max(p.b[0], p.c[0] - cap)); x1 = Math.max(x1, cx, Math.min(p.b[0] + p.b[2], p.c[0] + cap));
+    y0 = Math.min(y0, cy, Math.max(p.b[1], p.c[1] - cap)); y1 = Math.max(y1, cy, Math.min(p.b[1] + p.b[3], p.c[1] + cap));
+  }
+  const m = Math.max(x1 - x0, y1 - y0) * 0.06;
+  return { x: x0 - m, y: y0 - 2 * m, w: x1 - x0 + 2 * m, h: y1 - y0 + 3 * m };   // 上は「出発」「目的」の文字のぶん広め
+}
+// 上の帯に隠れない所に収まる表示範囲。ピースは指の LIFT_PX 上に出るので、下の端の国にも指が届くよう下をあける
+function tripView(v) {
+  const r = svg.getBoundingClientRect(), top = $('trip').getBoundingClientRect().bottom - r.top + 20, free = r.height - top - LIFT_PX - 8;
+  const k = Math.min(r.width / v.w, free / v.h);
+  return { x: v.x + v.w / 2 - r.width / k / 2, y: v.y + v.h / 2 - (top + free / 2) / k, w: r.width / k, h: r.height / k };
+}
+// 出発と目的の印。大きさを画面上で一定にするため、拡大縮小のたびに描き直す
+function tripMarks() {
+  const s = scale();
+  for (const e of document.querySelectorAll('.trip-mark')) e.remove();
+  for (const [p, name, cls] of [[G.trip.from, '出発', ''], [G.trip.to, '目的', ' goal']]) {
+    const g = el('g', { class: 'trip-mark' }, $('layer-trip'));
+    el('circle', { cx: p.c[0], cy: p.c[1], r: 6 / s, class: 'trip-dot' + cls }, g);
+    const t = el('text', { x: p.c[0], y: p.c[1] - 16 / s, class: 'label' }, g);
+    t.setAttribute('style', `font-size:${12 / s}px;stroke-width:${3 / s}px`);
+    t.textContent = name;
+  }
+}
+function drawRoute(path, cls) {
+  const first = $('layer-trip').querySelector('.trip-mark');
+  path.slice(1).forEach((p, i) => {
+    const e = el('path', { d: `M${path[i].c.join(' ')}L${p.c.join(' ')}`, class: 'route ' + cls });
+    e.style.animationDelay = `${i * 120}ms`;
+    $('layer-trip').insertBefore(e, first);   // 出発と目的の印より下に描く
+  });
+}
+function finishTrip(time) {
+  const { from, to, best } = G.trip, used = G.placedCount, isBest = used === best.length;
+  const path = tripPath(G.pieces, from, to, (p) => p.placed);
+  if (path.length === best.length) {   // 道すじは最短。余分に置いた国だけを知らせる
+    $('done-route').textContent = `道すじは最短。寄り道: ${G.pieces.filter((p) => p.placed && !path.includes(p)).map((p) => p.name).join('、')}`;
+  } else {   // 最短の例を点線で見せる
+    for (const p of best) if (!p.placed) el('path', { d: p.d, class: 'missed', 'fill-rule': 'evenodd' }, $('layer-trip'));
+    $('done-route').textContent = `点線は最短の例: ${best.map((p) => p.name).join(' → ')}`;
+  }
+  $('done-route').hidden = isBest;
+  drawRoute(path, '');
+  if (path.length > best.length) drawRoute(best, 'best');
+  const rec = store.get(tripKey(G.set), { n: 0, best: 0 });
+  store.set(tripKey(G.set), { n: rec.n + 1, best: rec.best + isBest });
+  $('done-stats').textContent = `${used}か国(最短${best.length}か国)・${fmtTime(time)}・ヒント ${G.hints}回`;
+  $('done-best').textContent = isBest ? '最短ルート！' : '';
 }
 
 // ---------------------------------------------------------------- ドパガキモード
@@ -1342,7 +1500,7 @@ function goHome() {
   renderHome();
 }
 $('back').addEventListener('click', () => {
-  if (G && !G.finished && G.placedCount > 0 && !confirm('やめて えらびなおしますか？')) return;
+  if (G && !G.finished && G.placedCount > (G.trip ? 2 : 0) && !confirm('やめて えらびなおしますか？')) return;
   goHome();
 });
 // ---------------------------------------------------------------- 共有
@@ -1359,6 +1517,7 @@ async function share(btn, text) {
   setTimeout(() => { btn.textContent = '共有'; }, 1600);
 }
 function resultText() {
+  if (G.trip) return `ちずパズル「陸路の旅」(${LEVELS[level].name})\n${tripTitle()}\n${$('done-stats').textContent}`;
   const mode = G.fx ? `・ドパガキモード${G.fx.attack ? ' 60秒アタック' : ''}` : '';
   return `ちずパズル「${G.set.title}」(${LEVELS[level].name}${mode})${$('done-head').textContent}\n${$('done-stats').textContent}`;
 }

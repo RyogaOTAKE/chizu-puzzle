@@ -23,6 +23,63 @@ const srv=createServer((q,r)=>{let f=q.url.split('?')[0];if(f=='/')f='/index.htm
   const play=async(n,hint)=>{await p.evaluate(([n,h])=>{const q=G.pieces.filter(x=>!x.placed);if(h)q[3].hints=1;for(const x of q.slice(0,n))place(x,true,0);return 0},[n,hint])};
   const vis=()=>p.isVisible('#trivia'),nm=()=>p.textContent('#trivia-name'),tx=()=>p.textContent('#trivia-text');
   const done=()=>p.waitForSelector('#done',{state:'visible'});
+  if(name.startsWith('trip')){   // 陸路の旅。trip=指で運ぶ操作つきの最短、trip-detour=余分な国・最難関・名前なし、trip-long=遠回り・むずかしい、trip-ask=出題の検査
+   const go=async key=>{await p.evaluate(k=>startGame(GROUPS.flatMap(g=>g.sets).find(s=>s.key==k)),key)};
+   const shot=async n=>{if(shots)await p.screenshot({path:`${shots}/${name}-${n}.png`})};
+   if(name=='trip-ask'){for(const key of ['trip-world','trip-europe','trip-asia_west','trip-africa']){
+     const r=await p.evaluate(async key=>{const set=GROUPS.flatMap(g=>g.sets).find(s=>s.key==key),err=[],seen=new Set();await startGame(set);const w=await loadFile('world');
+      const near=(a,b)=>a.n.includes(b.k)&&!(a.id+b.id=='NAMZWE'||a.id+b.id=='ZWENAM');let lo=99,hi=0,deck=99;
+      for(let i=0;i<60;i++){const t=makeTrip(set,G.pieces,w);if(!t){err.push('出題なし');break}
+       const n=t.best.length;lo=Math.min(lo,n);hi=Math.max(hi,n);deck=Math.min(deck,t.deck.length);seen.add(t.from.id+t.to.id);
+       if(t.best[0]!=t.from||t.best.at(-1)!=t.to||!t.best.slice(1).every((q,j)=>near(t.best[j],q)))err.push('道すじ '+t.best.map(q=>q.id));
+       if(n<set.trip[0]+1||n>set.trip[1]+1)err.push('長さ '+n);
+       // 幅優先の結果を、別の方法(1歩ずつ広げる)で確かめる
+       let cur=new Set([t.from]),d=1;while(!cur.has(t.to)){const nx=new Set(cur);for(const a of cur)for(const k of a.n)if(near(a,G.pieces[k]))nx.add(G.pieces[k]);cur=nx;d++}
+       if(d!=n)err.push(`最短 ${d}≠${n}`);
+       if(t.deck.length>TRIP_DECK||t.deck.includes(t.from)||t.deck.includes(t.to)||t.best.slice(1,-1).some(q=>!t.deck.includes(q)))err.push('置き場')}
+      // 最短の道すじの国は、最初の表示のまま指が地図の中で届くこと
+      for(let i=0;i<25;i++){await startGame(set);const m=svg.getScreenCTM(),b=svg.getBoundingClientRect();
+       for(const q of G.trip.ways){if(q.placed)continue;const c=center(q),x=c[0]*m.a+m.e,y=c[1]*m.d+m.f;if(y+LIFT_PX>b.bottom||y<$('trip').getBoundingClientRect().bottom||x<0||x>b.right)err.push('指が届かない '+q.name)}}
+      return{err,lo,hi,deck,kinds:seen.size}},key);
+     ok(!r.err.length&&r.kinds>30,`${key} ${r.lo}〜${r.hi}か国・置き場${r.deck}枚以上・${r.kinds}通り ${r.err.slice(0,3)}`)}return}
+   const detour=name=='trip-detour',long=name=='trip-long';
+   if(long)await p.evaluate(()=>{level='hard'});
+   if(detour)await p.evaluate(()=>{level='oni';showNames=false});
+   await p.click('.set-btn:has-text("か国の旅")');await p.waitForFunction(()=>G&&G.trip);
+   ok(await p.isVisible('#trip')&&!await p.isVisible('#hud'),'問題が出る '+await p.textContent('#trip'));
+   ok(await p.evaluate(()=>{const b=$('trip').getBoundingClientRect().bottom,w=svg.getBoundingClientRect();return [...document.querySelectorAll('.trip-dot')].every(e=>{const r=e.getBoundingClientRect();return r.top>=b&&r.bottom<=w.bottom&&r.left>=0&&r.right<=360})}),'出発と目的が見える');
+   await shot('start');
+   if(long){
+    // 最短の国を1つ避けた、置き場の国だけで行ける長い道を置く。無い問題なら次の問題へ
+    let len=0;for(let i=0;i<30&&!len;i++){len=await p.evaluate(()=>{const t=G.trip,inDeck=q=>q==t.from||q==t.to||t.deck.includes(q);
+      for(const x of t.best.slice(1,-1)){const r=tripPath(G.pieces,t.from,t.to,q=>q!=x&&inDeck(q));if(r&&r.length>t.best.length){r.slice(1,-1).forEach(q=>place(q,true));return r.length}}return 0});
+     if(!len){await p.evaluate(()=>startGame(G.set));await p.waitForTimeout(200)}}
+    ok(len>0,'遠回りの道 '+len+'か国');await done();await p.waitForTimeout(1900);await shot('done');
+    ok((await p.textContent('#done-route')).startsWith('点線は最短の例')&&await p.locator('.route.best').count()>0,'最短の例が点線で出る '+await p.textContent('#done-stats'));
+    // いちばん長い文でも、地図の場所が残る
+    const top=await p.evaluate(async()=>{const w=await loadFile('world');let s='';for(let i=0;i<150;i++){const x='点線は最短の例: '+makeTrip(G.set,G.pieces,w).best.map(q=>q.name).join(' → ');if(x.length>s.length)s=x}
+     const e=$('done-route'),old=e.textContent;e.textContent=s;const y=document.querySelector('#done .panel').getBoundingClientRect().top;e.textContent=old;return y});ok(top>240,'最長の文のときのパネル上端 '+Math.round(top));
+   }else if(detour){
+    await p.evaluate(()=>{const t=G.trip,way=t.best.slice(1,-1),extra=t.deck.find(q=>!t.ways.includes(q));place(extra,true);for(const q of way.slice(0,-1))place(q,true)});
+    ok(!await p.evaluate(()=>G.finished),'つながるまで終わらない');
+    await p.evaluate(()=>{const t=G.trip;t.best.slice(1,-1).forEach(q=>q.placed||place(q,true))});await done();await p.waitForTimeout(1600);await shot('done');
+    ok((await p.textContent('#done-route')).startsWith('道すじは最短。寄り道')&&!await p.locator('.route.best').count()&&!(await p.textContent('#done-best')),'寄り道を知らせる '+await p.textContent('#done-stats'));
+   }else{
+    // カードをつかんで地図まで運ぶ
+    const n=await p.evaluate(()=>G.trip.best.length);
+    for(let i=1;i<n-1;i++){
+     const at=await p.evaluate(i=>{const q=G.trip.best[i];q.card.scrollIntoView({inline:'center'});const r=q.card.getBoundingClientRect(),c=center(q),m=svg.getScreenCTM();return[r.x+42,r.y+50,c[0]*m.a+m.e,c[1]*m.d+m.f+LIFT_PX]},i);
+     await p.mouse.move(at[0],at[1]);await p.mouse.down();await p.mouse.move(at[0],at[1]-20);await p.mouse.move(at[2],at[3],{steps:4});await p.waitForTimeout(350);await p.mouse.up();await p.waitForTimeout(100);
+     if(i==2)await shot('mid');
+     ok(await p.evaluate(i=>G.trip.best[i].placed,i),`${i}枚目がはまる`)}
+    await done();await p.waitForTimeout(1600);await shot('done');
+    ok((await p.textContent('#done-best')).includes('最短')&&!await p.isVisible('#done-route'),'最短で到着 '+await p.textContent('#done-stats'));
+   }
+   const m=await p.locator('#layer-trip').boundingBox(),d=await p.locator('#done .panel').boundingBox();ok(m.y+m.height<=d.y+1&&m.y>=46&&d.x>=0,`道すじがパネルの上に収まる ${Math.round(m.y+m.height)}/${Math.round(d.y)}`);
+   ok(await vis(),'豆知識が出る');await p.click('#done-share');const sh=await p.evaluate(()=>shared.text);ok(sh.includes('陸路の旅')&&sh.includes('→'),'共有 '+sh.replace(/\n/g,' / '));
+   const old=await p.evaluate(()=>tripTitle());await p.click('#done-again');await p.waitForFunction(()=>!G.finished);ok(old!=await p.evaluate(()=>tripTitle()),'つぎの旅は別の問題');
+   await p.click('#back');await p.waitForSelector('#home',{state:'visible'});await shot('home');ok((await p.textContent('#groups')).includes(`最短で到着 ${detour||long?0:1}回 / 1回`),'記録が残る');
+   await p.click('text=関東');await p.waitForFunction(()=>G&&!G.trip);ok(!await p.isVisible('#trip')&&await p.textContent('#progress')==(detour||long?'1/7':'0/7'),'ふつうのパズルに戻れる');return}
   await p.click(name=='world'?'text=世界全体':'text=関東');await p.waitForTimeout(name=='world'?1500:300);
   if(name=='copy'){await play(99);await done();await p.click('#done-share');await p.waitForTimeout(200);
    const t=await p.evaluate(()=>navigator.clipboard.readText());ok(t.includes('関東')&&t.includes('https://chizu.ryogaotake.com/'),'コピーされる');ok(await p.textContent('#done-share')=='コピー済み','ボタンで知らせる');return}
