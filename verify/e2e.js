@@ -60,16 +60,21 @@ const srv=createServer((q,r)=>{let f=q.url.split('?')[0];if(f=='/')f='/index.htm
     const top=await p.evaluate(async()=>{const w=await loadFile('world');let s='';for(let i=0;i<150;i++){const x='点線は最短の例: '+makeTrip(G.set,G.pieces,w).best.map(q=>q.name).join(' → ');if(x.length>s.length)s=x}
      const e=$('done-route'),old=e.textContent;e.textContent=s;const y=document.querySelector('#done .panel').getBoundingClientRect().top;e.textContent=old;return y});ok(top>240,'最長の文のときのパネル上端 '+Math.round(top));
    }else if(detour){
-    await p.evaluate(()=>{const t=G.trip,way=t.best.slice(1,-1),extra=t.deck.find(q=>!t.ways.includes(q));place(extra,true);for(const q of way.slice(0,-1))place(q,true)});
+    await p.evaluate(async()=>{for(let i=0;i<30;i++){const t=G.trip,way=t.best.slice(1,-1),extra=t.deck.find(q=>!t.ways.includes(q)&&q.n.includes(t.from.k)&&!q.n.includes(t.to.k)&&!way.at(-1).n.includes(q.k));if(!extra){await startGame(G.set);continue}place(extra,true);for(const q of way.slice(0,-1))place(q,true);return}throw new Error('余分な国が無い')});
     ok(!await p.evaluate(()=>G.finished),'つながるまで終わらない');
     await p.evaluate(()=>{const t=G.trip;t.best.slice(1,-1).forEach(q=>q.placed||place(q,true))});await done();await p.waitForTimeout(1600);await shot('done');
     ok((await p.textContent('#done-route')).startsWith('道すじは最短。寄り道')&&!await p.locator('.route.best').count()&&!(await p.textContent('#done-best')),'寄り道を知らせる '+await p.textContent('#done-stats'));
    }else{
     // カードをつかんで地図まで運ぶ
     const n=await p.evaluate(()=>G.trip.best.length);
-    for(let i=1;i<n-1;i++){
+    const carry=async i=>{
      const at=await p.evaluate(i=>{const q=G.trip.best[i];q.card.scrollIntoView({inline:'center'});const r=q.card.getBoundingClientRect(),c=center(q),m=svg.getScreenCTM();return[r.x+42,r.y+50,c[0]*m.a+m.e,c[1]*m.d+m.f+LIFT_PX]},i);
-     await p.mouse.move(at[0],at[1]);await p.mouse.down();await p.mouse.move(at[0],at[1]-20);await p.mouse.move(at[2],at[3],{steps:4});await p.waitForTimeout(350);await p.mouse.up();await p.waitForTimeout(100);
+     await p.mouse.move(at[0],at[1]);await p.mouse.down();await p.mouse.move(at[0],at[1]-20);await p.mouse.move(at[2],at[3],{steps:4});await p.waitForTimeout(350);await p.mouse.up();await p.waitForTimeout(100)};
+    for(const [i,m] of [[2,'1つ先の国'],[n-2,'目的の隣の国']]){await carry(i);
+     ok(await p.evaluate(i=>{const q=G.trip.best[i];return !q.placed&&!q.loose&&!q.card.classList.contains('out')&&G.placedCount==2},i)&&(await p.textContent('#toast')).includes('つながっていません'),m+'は、いきなり置けず置き場に戻る');if(i==2)await shot('refuse')}
+    // 最難関で、地図の上で回して向きが合ったときも同じ
+    ok(await p.evaluate(()=>{const q=G.trip.best[2],l=level;level='oni';q.rot=315;putLoose(q,0,0);tapLoose(q);level=l;return !q.placed&&!q.loose}),'回して向きが合っても置けない');
+    for(let i=1;i<n-1;i++){await carry(i);
      if(i==2)await shot('mid');
      ok(await p.evaluate(i=>G.trip.best[i].placed,i),`${i}枚目がはまる`)}
     await done();await p.waitForTimeout(1600);await shot('done');

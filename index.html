@@ -305,7 +305,7 @@ const GROUPS = [
     { key: 'oceania', file: 'oceania', title: 'オセアニア' },
   ]},
   // trip = 出発から目的まで、国境をいくつ越える問題を出すか(国の数は+1)
-  { title: '陸路の旅', help: '出発の国から目的の国まで、隣り合う国をつなぎます。海はわたれません。できるだけ少ない国で着こう。', sets: [
+  { title: '陸路の旅', help: '出発の国から目的の国まで、出発の隣から順に国をつなぎます。海はわたれません。できるだけ少ない国で着こう。', sets: [
     { key: 'trip-world', file: 'world', title: '世界全体', wide: true, trip: [5, 9] },
     { key: 'trip-europe', file: 'europe', title: 'ヨーロッパ', trip: [3, 6] },
     { key: 'trip-asia_west', file: 'asia_west', title: '南・中央・西アジア', trip: [3, 6] },
@@ -706,7 +706,7 @@ function tapLoose(p) {
   if (level === 'oni') {
     rotateCard(p);
     p.loose.g.firstChild.setAttribute('transform', rotAttr(p));
-    if (p.rot === 0 && isNear(p, p.loose.tx, p.loose.ty)) place(p, true, offBy(p, p.loose.tx, p.loose.ty));
+    if (p.rot === 0 && isNear(p, p.loose.tx, p.loose.ty) && !tripRefuse(p)) place(p, true, offBy(p, p.loose.tx, p.loose.ty));
   } else if (showNames) toast(p.name);
 }
 
@@ -914,6 +914,7 @@ function endDrag(ev) {
   if (overTray) { backToTray(p); peekTray(false); return; }
   peekTray(false, 1300);   // 置いた所が見えてから置き場を戻す
   const near = isNear(p, tx, ty);
+  if (near && tripRefuse(p)) return;
   if (near && p.rot === 0) { place(p, true, offBy(p, tx, ty)); return; }
   putLoose(p, tx, ty);     // はまらなければ、そこに置いたままにする
   if (near) toast('場所はあってる！ 向きがちがう');
@@ -1094,6 +1095,15 @@ function tripPath(pieces, from, to, ok) {
     path.push(shuffle(p.n.map((k) => pieces[k])).find((q) => dist.get(q) === dist.get(p) - 1 && !isPair(NOT_BORDER, p, q)));
   }
   return path;
+}
+// 陸路の旅で置けるのは、出発からつながっている国の隣だけ。まだなら置き場に戻して知らせる(戻したら true)
+function tripRefuse(p) {
+  if (!G.trip) return false;
+  const reached = [...tripDist(G.pieces, G.trip.from, { ok: (q) => q.placed && q !== G.trip.to }).keys()];
+  if (reached.some((q) => q.n.includes(p.k) && !isPair(NOT_BORDER, p, q))) return false;
+  backToTray(p); peekTray(false);
+  toast('まだ つながっていません');
+  return true;
 }
 // 出発と目的を選ぶ。地域の地図では、地域の外(ロシアなど)を通ると近道になる組を除く
 function makeTrip(set, pieces, world) {
