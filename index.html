@@ -283,8 +283,8 @@
 
 <script>
 'use strict';
-const DATA_VER = 2;
-const TRIVIA_VER = 1;   // data/trivia.json か trivia_h.json を直したら上げる
+const DATA_VER = 3;
+const TRIVIA_VER = 2;   // data/trivia.json か trivia_h.json を直したら上げる
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 // ---------------------------------------------------------------- セット
@@ -1021,7 +1021,7 @@ function finish() {
 }
 // ---------------------------------------------------------------- 豆知識
 // 出すのは、はめたピースだけ(時間切れのとき、残りの答えを明かさない)。ヒントを使ったものから先に出す
-// 昔の国は別ファイル({ja: 日本語名, t: 話})。離れた領土(id が「国: 地名」)は本国の話を共有する
+// 昔の国は別ファイル。離れた領土(id が「国: 地名」)は本国の話を共有する
 const triviaFile = (set) => set.hist ? 'trivia_h' : 'trivia';
 const triviaKey = (p) => p.id.split(': ')[0];
 async function startTrivia() {
@@ -1038,11 +1038,11 @@ async function startTrivia() {
 }
 // 同じ場所では、続けて遊んでも順に別の話を出す(何本目まで出したかを端末に覚えておく)
 function showTrivia(p) {
-  const key = triviaKey(p), item = G.trivia && G.trivia[key];
-  if (!item) return;
-  const list = item.t || item, seen = store.get('trivia', {}), i = (seen[key] || 0) % list.length;
+  const key = triviaKey(p), list = G.trivia && G.trivia[key];
+  if (!list) return;
+  const seen = store.get('trivia', {}), i = (seen[key] || 0) % list.length;
   seen[key] = i + 1; store.set('trivia', seen);
-  $('trivia-name').textContent = p.name + (item.ja ? `（${item.ja}）` : '');
+  $('trivia-name').textContent = p.name;
   $('trivia-text').textContent = list[i];
   $('trivia').hidden = false;
 }

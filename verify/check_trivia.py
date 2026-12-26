@@ -37,10 +37,9 @@ check('今の世界', {i for i in all_ids if not i.startswith('h-')},
 old, old_src = load('trivia_h.json'), load('trivia_h_sources.json')
 # 離れた領土(「国: 地名」)は本国の話を使う
 check('昔の世界', {i.split(': ')[0] for i in all_ids if i.startswith('h-')},
-      {k: v['t'] for k, v in old.items()}, old_src, lambda n: n >= 1)
-errors += [f'日本語名なし {k}' for k, v in old.items() if not v.get('ja')]
+      old, old_src, lambda n: n >= 1)
 have = {(s['id'], s['text']) for s in old_src}
-errors += [f'出典なし {k}: {t}' for k, v in old.items() for t in v['t'] if (k, t) not in have]
+errors += [f'出典なし {k}: {t}' for k, v in old.items() for t in v if (k, t) not in have]
 print('NG' if errors else 'OK')
 print('\n'.join(errors))
 sys.exit(bool(errors))

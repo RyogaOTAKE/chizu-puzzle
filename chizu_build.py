@@ -505,6 +505,13 @@ def history_source() -> dict[int, list]:
     return {int(y): fs for y, fs in json.loads(cut.read_text()).items()}
 
 
+def ja_name(label: str) -> str:
+    """元データの英語名(離れた領土は「国: 地名」)を、history_names.json で日本語の表示名にする"""
+    names = json.loads((HERE / "history_names.json").read_text())
+    name, _, place = label.partition(": ")
+    return names["countries"][name]["ja"] + (f"({names['places'][place]})" if place else "")
+
+
 def far_name(name: str, c: list, main: bool) -> str | None:
     bbs = [bbox_lonlat(p) for p in c]
     x = (min(b[0] for b in bbs) + max(b[2] for b in bbs)) / 2
@@ -560,6 +567,7 @@ def build_year(year: int, src: list, tmp: Path) -> None:
     flights = [group[p["id"]] for p in pieces]
     for p, n, g in zip(pieces, long_borders(rf), flights):
         p.pop("set", None)
+        p["name"] = ja_name(p["name"])   # 並べ替えが済んでから。id は英語のまま
         p["n"] = sorted(n)
         if flights.count(g) > 1:
             p["f"] = g   # 同じ f のピースどうしは、離れていても行き来できる
