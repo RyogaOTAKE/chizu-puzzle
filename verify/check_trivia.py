@@ -4,7 +4,8 @@ import glob, json, os, re, sys
 DATA = os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', 'data')
 OTHER = {'trivia.json', 'trivia_sources.json'}
 ids = {p['id'] for f in glob.glob(DATA + '/*.json') if os.path.basename(f) not in OTHER
-       for p in json.load(open(f, encoding='utf-8'))['pieces']}
+       for p in json.load(open(f, encoding='utf-8'))['pieces']
+       if not p['id'].startswith('h-')}   # 昔の国には豆知識が無い
 trivia = json.load(open(DATA + '/trivia.json', encoding='utf-8'))
 sources = json.load(open(DATA + '/trivia_sources.json', encoding='utf-8'))
 errors = [f'不足 {i}' for i in sorted(ids - set(trivia))] + [f'余分 {i}' for i in sorted(set(trivia) - ids)]

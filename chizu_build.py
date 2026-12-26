@@ -4,9 +4,11 @@
 元データ: Natural Earth (パブリックドメイン)
   - 国: ne_50m_admin_0_countries / 都道府県: ne_10m_admin_1_states_provinces
   - 背景の陸地: ne_50m_land
+  - 昔の国: Cliopatria (CC BY 4.0。出典の表示が要る)
 変換: mapshaper (npx で取得。topology を保ったまま簡略化するので隣の国と境界がずれない)
 
-使い方:  python3 chizu_build.py
+使い方:  python3 chizu_build.py            (全部)
+         python3 chizu_build.py history    (昔の国だけ。外したものの一覧も出る)
 出力:    data/<セット>.json(セットごとに投影法を変える)
 
 1ピースの形:
@@ -21,6 +23,8 @@ import subprocess
 import sys
 import tempfile
 import urllib.request
+import zipfile
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -73,6 +77,50 @@ COUNTRY_SETS = [
     ("n_america", "北アメリカ・中央アメリカ", "+proj=lcc +lat_1=20 +lat_2=60 +lon_0=-95", 4000, True),
     ("s_america", "南アメリカ", "+proj=laea +lat_0=-20 +lon_0=-60", 3500, True),
     ("oceania", "オセアニア", "+proj=laea +lat_0=-20 +lon_0=155", 3500, True),
+]
+
+# ---------------------------------------------------------------- 昔の国
+
+CLIO_SHA = "04b4e06bb4cce4f4834a057efbd23d4453619256"
+CLIO_URL = f"https://raw.githubusercontent.com/Seshat-Global-History-Databank/cliopatria/{CLIO_SHA}/cliopatria.geojson.zip"
+HISTORY_YEARS = [117, 1279, 1500, 1700]
+# 面積(km²)がこれより小さい国はピースにしない。中世ヨーロッパの細かい領地が多く、つまめないため
+MIN_HISTORY_KM2 = 10000
+# 共有する国境がこれより短い(m)ときは隣とみなさない。元の線が粗く、角が触れただけのものを除く
+MIN_BORDER_M = 15000
+# これより離れた(度)領土は別ピースにする。1枚にすると、陸続きでない所まで隣になってしまう
+FAR_DEG = 2.0
+# 別ピースにした領土の呼び名: (国, 経度, 緯度, 呼び名)。空文字なら国の名前のまま、None なら外す(ほかの行と重複)
+FAR_NAMES = [
+    ("Kingdom of Denmark", 26, 59, "Estonia"), ("County of Flanders", 3, 47, "Nevers"),
+    ("Old Kingdom of Norway", -19, 65, "Iceland"), ("Old Kingdom of Norway", -50, 63, "Greenland"),
+    ("Capetian House of Anjou", 0, 48, "Anjou"), ("House of Habsburg", 8, 47, "Swabia"),
+    ("Kingdom of England", 0, 44, "Gascony"),
+    ("Kalmar Union", -19, 65, "Iceland"), ("Republic of Venice", 33, 35, "Cyprus"),
+    ("Crown of Aragon", 9, 40, "Sardinia"), ("Crown of Aragon", 14, 37, "Sicily"),
+    ("Crown of Castile", -70, 19, "Hispaniola"), ("Crown of Castile", -16, 28, "Canary Islands"),
+    ("Denmark-Norway", -19, 65, "Iceland"), ("Sultanate of Johor", 109, -8, "Java"),
+    ("Yarubid Dynasty", 39, -6, "Swahili Coast"), ("New France", -73, 19, "Saint-Domingue"),
+    ("New France", -65, 45, "Acadia"), ("New France", -53, 5, "Guiana"),
+    ("Spanish Empire", 123, 12, "Philippines"), ("Spanish Empire", -79, 22, "Cuba"),
+    ("Spanish Empire", -84, 30, "Florida"), ("Spanish Empire", -69, 19, "Santo Domingo"),
+    ("Spanish Empire", -16, 28, "Canary Islands"),
+    ("Dutch East India Company", 128, -3, "Moluccas"), ("Dutch East India Company", 129, -8, "Banda Sea"),
+    ("Dutch East India Company", 81, 8, None), ("Dutch East India Company", 121, -5, "Sulawesi"),
+    ("Dutch East India Company", 100, -1, "Sumatra"),
+    ("Republic of Venice", 23, 38, "Greece"), ("Ottoman Empire", 44, 12, "Zeila"),
+    ("English Colonial Empire", -89, 17, "Belize"), ("English Colonial Empire", -75, 24, "Bahamas"),
+    ("English Colonial Empire", -77, 18, "Jamaica"), ("English Colonial Empire", -53, 48, "Newfoundland"),
+    ("Kingdom of Spain", 13, 42, "Italy"), ("Kingdom of Spain", 5, 50, "Netherlands"),
+    ("Dutch Republic", -56, 6, "Suriname"), ("Dutch Republic", 5, 52, ""),
+]
+# 本国と植民地。陸路の旅で、離れていても行き来できる(同じ名前の国の領土どうしは書かなくてよい)
+EMPIRES = [
+    {"Kingdom of Spain", "Spanish Empire"},
+    {"Kingdom of Portugal", "Portuguese Empire", "Portuguese Colonies"},
+    {"Kingdom of England", "English Colonial Empire"},
+    {"Kingdom of France", "New France", "French India"},
+    {"Dutch Republic", "Dutch East India Company", "Dutch Ceylon", "Dutch Cape Colony", "Dutch Gold Coast"},
 ]
 
 # ---------------------------------------------------------------- 都道府県
@@ -179,12 +227,14 @@ def run_mapshaper(args: list[str]) -> None:
 
 
 def project(src: dict, proj: str, interval: int, tmp: Path, name: str,
-            dissolve: bool = True, clip: list[float] | None = None) -> dict:
-    """GeoJSON を投影・簡略化して返す(座標はメートル)"""
+            dissolve: bool = True, clip: list[float] | None = None, fill: bool = False) -> dict:
+    """GeoJSON を投影・簡略化して返す(座標はメートル)。fill: 国どうしの細いすき間と重なりをならす"""
     inp = tmp / f"{name}-in.geojson"
     out = tmp / f"{name}-out.geojson"
     inp.write_text(json.dumps(src))
     args = ["-i", str(inp)]
+    if fill:
+        args += ["-clean", "snap-interval=0.05", "gap-fill-area=2000km2"]
     if dissolve:
         args += ["-dissolve2", "pid", "copy-fields=name,set"]
     args += ["-proj", proj]
@@ -286,6 +336,9 @@ def build_pieces(feats: list, fr: Frame) -> list[dict]:
 
 def background(proj: str, interval: int, fr: Frame, tmp: Path, name: str) -> str:
     land = json.loads(fetch("ne_50m_land").read_text())
+    # 南極は使わない
+    land["features"] = [f for f in land["features"]
+                        if any(max(y for _, y in p[0]) > -60 for p in polygons(f["geometry"]))]
     x0, y0, x1, y1 = fr.bb_m
     pad = (x1 - x0) * 0.15
     res = project(land, proj, interval, tmp, name + "-land", dissolve=False,
@@ -386,9 +439,144 @@ def build_japan(tmp: Path) -> None:
     write("japan", payload)
 
 
+# ---------------------------------------------------------------- 昔の国
+
+def long_borders(feats: list) -> list[set]:
+    """国境(共有する線分)の長さの合計が MIN_BORDER_M 以上の相手"""
+    seg_owner: dict[tuple, set] = {}
+    for i, f in enumerate(feats):
+        for poly in polygons(f["geometry"]):
+            for ring in poly:
+                pts = [(round(x), round(y)) for x, y in ring]
+                for a, b in zip(pts, pts[1:]):
+                    seg_owner.setdefault((min(a, b), max(a, b)), set()).add(i)
+    length: dict[tuple, float] = {}
+    for (a, b), owners in seg_owner.items():
+        for i in owners:
+            for j in owners - {i}:
+                length[i, j] = length.get((i, j), 0.0) + math.dist(a, b)
+    nbrs: list[set] = [set() for _ in feats]
+    for (i, j), m in length.items():
+        if m >= MIN_BORDER_M:
+            nbrs[i].add(j)
+    return nbrs
+
+
+def clusters(polys: list) -> list[list]:
+    """FAR_DEG 以内でつながる陸地をまとめる。面積の大きい順"""
+    pts = [(bbox_lonlat(p), p[0][::max(1, len(p[0]) // 150)]) for p in polys]
+    par = list(range(len(polys)))
+
+    def find(i: int) -> int:
+        while par[i] != i:
+            i = par[i]
+        return i
+
+    def close(i: int, j: int) -> bool:
+        return bbox_gap_deg(pts[i][0], pts[j][0]) <= FAR_DEG and any(
+            math.hypot((a[0] - b[0]) * math.cos(math.radians(a[1])), a[1] - b[1]) <= FAR_DEG
+            for a in pts[i][1] for b in pts[j][1])
+
+    for i in range(len(polys)):
+        for j in range(i):
+            if find(i) != find(j) and close(i, j):
+                par[find(i)] = find(j)
+    groups: dict[int, list] = {}
+    for i, p in enumerate(polys):
+        groups.setdefault(find(i), []).append(p)
+    return sorted(groups.values(), key=lambda c: -sum(map(poly_area_km2, c)))
+
+
+def history_source() -> dict[int, list]:
+    """年代ごとの国。元データは開くだけで1GB以上のメモリを使うので、必要な分を切り出して取っておく"""
+    CACHE.mkdir(parents=True, exist_ok=True)
+    cut = CACHE / f"cliopatria-{CLIO_SHA[:8]}-{'-'.join(map(str, HISTORY_YEARS))}.json"
+    if not cut.exists():
+        zp = CACHE / f"cliopatria-{CLIO_SHA}.zip"
+        if not zp.exists():
+            print("download cliopatria", file=sys.stderr)
+            urllib.request.urlretrieve(CLIO_URL, zp)
+        with zipfile.ZipFile(zp) as z:
+            src = json.loads(z.read("cliopatria.geojson"))["features"]
+        # 名前が括弧つきの行は、ほかの行をまとめた重複
+        cut.write_text(json.dumps({y: [
+            f for f in src if f["properties"]["Type"] == "POLITY" and not f["properties"]["Name"].startswith("(")
+            and f["properties"]["FromYear"] <= y <= f["properties"]["ToYear"]] for y in HISTORY_YEARS}))
+    return {int(y): fs for y, fs in json.loads(cut.read_text()).items()}
+
+
+def far_name(name: str, c: list, main: bool) -> str | None:
+    bbs = [bbox_lonlat(p) for p in c]
+    x = (min(b[0] for b in bbs) + max(b[2] for b in bbs)) / 2
+    y = (min(b[1] for b in bbs) + max(b[3] for b in bbs)) / 2
+    for n, lon, lat, label in FAR_NAMES:
+        if n == name and abs(lon - x) < 3 and abs(lat - y) < 3:
+            return label and f"{name}: {label}" or (name if label == "" else None)
+    if not main:
+        sys.exit(f"FAR_NAMES に呼び名が無い: {name} ({x:.0f},{y:.0f})")
+    return name
+
+
+def build_history(tmp: Path) -> None:
+    src = history_source()
+    with ThreadPoolExecutor(2) as ex:
+        list(ex.map(lambda y: build_year(y, src[y], tmp), HISTORY_YEARS))
+
+
+def build_year(year: int, src: list, tmp: Path) -> None:
+    proj, key, feats, group = "+proj=natearth +lon_0=0", f"h{year}", [], {}
+
+    def log(why: str, name: str, km2: float) -> None:
+        print(f"  {year} {why}: {name} {km2:.0f}km²", file=sys.stderr)
+
+    for f in src:
+        name = f["properties"]["Name"]
+        if f["properties"]["Area"] < MIN_HISTORY_KM2:
+            log("小さいので外す", name, f["properties"]["Area"])
+            continue
+        for k, c in enumerate(clusters(polygons(f["geometry"]))):
+            km2 = sum(map(poly_area_km2, c))
+            if k and km2 < MIN_HISTORY_KM2:
+                if km2 >= 1000:
+                    log("離れた小さい領土を外す", "%s (%.0f,%.0f)" % (name, *bbox_lonlat(c[0])[:2]), km2)
+                continue
+            label = far_name(name, c, k == 0)
+            if label is None:
+                continue
+            group["h-" + label] = next((sorted(e)[0] for e in EMPIRES if name in e), name)
+            # -dissolve2 が pid ごとにまとめるので、多角形ごとに分けて渡してよい
+            feats += [_feat("h-" + label, label, None, q) for q in c]
+    res = project({"type": "FeatureCollection", "features": feats}, proj, 6000, tmp, key, fill=True)
+    rf = []
+    for f in sorted(res["features"], key=lambda f: f["properties"]["name"]):
+        m2 = sum(abs(_shoelace(p[0])) for p in polygons(f["geometry"]))
+        # ほかの国と重なっていて、切れはししか残らなかったもの
+        if m2 < MIN_HISTORY_KM2 / 2 * 1e6:
+            log("重なりの残りが小さいので外す", f["properties"]["name"], m2 / 1e6)
+        else:
+            rf.append(f)
+    fr = Frame(proj_bbox(rf))
+    pieces = build_pieces(rf, fr)
+    flights = [group[p["id"]] for p in pieces]
+    for p, n, g in zip(pieces, long_borders(rf), flights):
+        p.pop("set", None)
+        p["n"] = sorted(n)
+        if flights.count(g) > 1:
+            p["f"] = g   # 同じ f のピースどうしは、離れていても行き来できる
+    write(key, {"id": key, "title": f"{year}年", "w": fr.w, "h": round(fr.h, 1), "pieces": pieces,
+                "bg": background(proj, 9000, fr, tmp, key)})
+
+
+def _shoelace(ring: list) -> float:
+    return sum(x1 * y2 - x2 * y1 for (x1, y1), (x2, y2) in zip(ring, ring[1:])) / 2
+
+
 def main() -> None:
     with tempfile.TemporaryDirectory() as t:
         tmp = Path(t)
+        build_history(tmp)
+        if sys.argv[1:] == ["history"]:
+            return
         build_japan(tmp)
         build_countries(tmp)
 

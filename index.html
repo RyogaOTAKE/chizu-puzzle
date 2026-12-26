@@ -84,6 +84,8 @@
   .card svg { width: 72px; height: 64px; pointer-events: none; }
   .card span { font-size: 0.7rem; line-height: 1.1; text-align: center; pointer-events: none;
     max-width: 78px; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+  #play.hist .card svg { height: 52px; }
+  #play.hist .card span { font-size: 0.64rem; -webkit-line-clamp: 3; overflow-wrap: anywhere; }
   .card.lifted { opacity: 0.25; }
   .card.out { display: none; }   /* 地図の上に仮置き中 */
   .card.sel { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
@@ -112,7 +114,7 @@
     background: rgba(255, 253, 248, 0.92); border: 1px solid var(--line); border-radius: 10px; padding: 5px 8px 6px; }
   #trip b { display: block; font-size: 0.95rem; }
   #trip span { font-size: 0.8rem; color: var(--muted); font-variant-numeric: tabular-nums; }
-  #play.trip #toast { top: 68px; }
+  #play.trip #toast { top: calc(var(--trip-h) + 14px); }
   #layer-trip { pointer-events: none; }
   .trip-dot { fill: var(--accent); stroke: #fffdf8; stroke-width: 2; }
   .trip-dot.goal { fill: var(--bad); }
@@ -211,7 +213,7 @@
     </div>
   </div>
   <div id="groups"></div>
-  <p class="credit">地図データ: Natural Earth(パブリックドメイン)。とても小さい国(バチカン・シンガポールなど)はピースにしていません。</p>
+  <p class="credit">地図データ: Natural Earth(パブリックドメイン)。とても小さい国(バチカン・シンガポールなど)はピースにしていません。<br>昔の世界: <a href="https://github.com/Seshat-Global-History-Databank/cliopatria" target="_blank" rel="noopener">Cliopatria</a>(Seshat Global History Databank、<a href="https://creativecommons.org/licenses/by/4.0/deed.ja" target="_blank" rel="noopener">CC BY 4.0</a>)を簡略化し、離れた領土を分けるなど手を加えています。1万km²未満の国や領土は、ほとんど外しています。</p>
 </main>
 
 <section id="play" hidden>
@@ -312,6 +314,19 @@ const GROUPS = [
     { key: 'trip-asia_west', file: 'asia_west', title: '南・中央・西アジア', trip: [3, 6] },
     { key: 'trip-africa', file: 'africa', title: 'アフリカ', trip: [3, 7] },
   ]},
+  // hist = 昔の国。データは Cliopatria から chizu_build.py history で作る
+  { title: '昔の世界', help: '国の名前は英語です。昔の国境はおおよそで、説が分かれる所もあります。', sets: [
+    { key: 'h117', file: 'h117', title: '117年 ローマと漢', hist: true },
+    { key: 'h1279', file: 'h1279', title: '1279年 モンゴル帝国', hist: true },
+    { key: 'h1500', file: 'h1500', title: '1500年 大航海時代', hist: true },
+    { key: 'h1700', file: 'h1700', title: '1700年 清とムガル', hist: true },
+  ]},
+  { title: '陸路の旅・昔の世界', help: '同じ国の離れた領土や、本国と植民地の間は飛べます。「最短」はこの地図の上での話です。', sets: [
+    { key: 'trip-h117', file: 'h117', title: '117年 ローマと漢', hist: true, trip: [3, 7] },
+    { key: 'trip-h1279', file: 'h1279', title: '1279年 モンゴル帝国', hist: true, trip: [5, 9] },
+    { key: 'trip-h1500', file: 'h1500', title: '1500年 大航海時代', hist: true, trip: [5, 9] },
+    { key: 'trip-h1700', file: 'h1700', title: '1700年 清とムガル', hist: true, trip: [5, 9] },
+  ]},
 ];
 const LEVELS = {
   easy: { name: 'かんたん', help: '境目の線が見えます。線に合わせて置きます。' },
@@ -336,6 +351,10 @@ const STARTS = {
   n_america: ['CAN', 'USA', 'MEX', 'NIC', 'GTM'],
   s_america: ['BRA', 'ARG', 'CHL', 'PER', 'COL', 'VEN'],
   oceania: ['AUS', 'NZL', 'PNG'],
+  h117: ['h-Roman Empire', 'h-Han Dynasty', 'h-Parthian Empire', 'h-Kushan Empire', 'h-Xianbei'],
+  h1279: ['h-Mongol Empire', 'h-Mamluk Sultanate', 'h-Kingdom of Hungary', 'h-Khmer Empire', 'h-Yadava Dynasty', 'h-Crown of Castile'],
+  h1500: ['h-Ming Dynasty', 'h-Ottoman Empire', 'h-Timurid Empire', 'h-Grand Principality of Moscow', 'h-Mamluk Sultanate', 'h-Kingdom of France', 'h-Tibet'],
+  h1700: ['h-Qing Dynasty', 'h-Tsardom of Russia', 'h-Mughal Empire', 'h-Ottoman Empire', 'h-Safavid Dynasty', 'h-Spanish Empire', 'h-Kingdom of France'],
 };
 // 候補から1つ選ぶ。同じセットで続けて同じ始まりにはしない
 function pickStart(set, pieces, fallback) {
@@ -353,7 +372,7 @@ const isBlind = () => level === 'hard' || level === 'oni';
 // 中心(外接矩形の中央)
 const center = (p) => [p.b[0] + p.b[2] / 2, p.b[1] + p.b[3] / 2];
 const COUNTS = { jp: 47, 'jp-hokkaido_tohoku': 7, 'jp-kanto': 7, 'jp-chubu': 9, 'jp-kinki': 7,
-  'jp-chugoku_shikoku': 9, 'jp-kyushu_okinawa': 8 };
+  'jp-chugoku_shikoku': 9, 'jp-kyushu_okinawa': 8, h117: 35, h1279: 94, h1500: 115, h1700: 109 };
 const COLORS = ['#e9a86b', '#8fc0a9', '#e6c95c', '#a7a3d6', '#e58f8f', '#7fb3d5', '#c7b08b'];
 
 // ---------------------------------------------------------------- 保存
@@ -402,7 +421,8 @@ function renderHome() {
       b.className = 'set-btn' + (s.wide ? ' wide' : '');
       const best = store.get(`best.${s.key}.${level}`, null);
       b.innerHTML = '<b></b><small></small>';
-      b.querySelector('b').textContent = s.title;
+      const [year, era] = s.hist ? s.title.split(' ') : [s.title];
+      b.querySelector('b').textContent = year;
       const sm = b.querySelector('small');
       const top = dopa && store.get(fxKey(s), null);
       const trips = s.trip && store.get(tripKey(s), null);
@@ -410,6 +430,7 @@ function renderHome() {
       else if (top) { sm.className = 'best'; sm.textContent = `ベスト ${pts(top.score)}`; }
       else if (best && !dopa) { sm.className = 'best'; sm.textContent = `ベスト ${fmtTime(best.time)}・${countText(best)}`; }
       else sm.textContent = COUNTS[s.key] ? `${COUNTS[s.key]}ピース` : 'まだ';
+      if (era) sm.textContent = `${era}・${sm.textContent}`;
       b.addEventListener('click', () => startGame(s));
       box.appendChild(b);
     }
@@ -452,7 +473,7 @@ function clear(id) { const g = $(id); while (g.firstChild) g.firstChild.remove()
 
 async function startGame(set) {
   let data, world;
-  try { data = await loadFile(set.file); if (set.trip) world = await loadFile('world'); }
+  try { data = await loadFile(set.file); if (set.trip) world = set.hist ? data : await loadFile('world'); }
   catch (err) { alert(err.message); return; }
   // このセットのピースを選び、隣どうしの関係をセット内の添字に付け替える
   const idx = [];
@@ -471,7 +492,9 @@ async function startGame(set) {
   const order = [...pieces].sort((a, b) => b.b[2] * b.b[3] - a.b[2] * a.b[3]);
   for (const p of order) {
     const used = new Set(p.n.map((j) => pieces[j].color).filter((c) => c != null));
-    let c = 0; while (used.has(c)) c++;
+    // 昔の世界は空白が多く、隣のない国が同じ色に偏るので、始める色をずらして散らす
+    let c = set.hist ? p.k % COLORS.length : 0;
+    for (let i = 0; used.has(c); i++) c = set.hist && i < COLORS.length ? (c + 1) % COLORS.length : c + 1;
     p.color = c % COLORS.length;
   }
   // 範囲(ピースの外接矩形の和)
@@ -493,12 +516,13 @@ async function startGame(set) {
 
   loadFile('trivia', TRIVIA_VER).catch(() => {});   // 終わったときにすぐ出せるよう、先に読んでおく
   $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false; $('hint').hidden = false;
-  $('play-title').textContent = trip ? '陸路の旅' : set.title;
-  $('trip').hidden = !trip; $('play').classList.toggle('trip', !!trip);
+  $('play-title').textContent = !set.hist ? (trip ? '陸路の旅' : set.title) : set.title.split(' ')[0] + (trip ? 'の旅' : '');
+  $('trip').hidden = !trip; $('play').classList.toggle('trip', !!trip); $('play').classList.toggle('hist', !!set.hist);
   $('done-again').textContent = trip ? 'つぎの旅' : 'もういちど';
   if (trip) {
     $('trip-goal').textContent = `${trip.from.name} → ${trip.to.name}`;
     updateStats();   // 上の帯の高さを決めてから、その下に収める
+    $('play').style.setProperty('--trip-h', `${$('trip').offsetHeight}px`);
     home = G.home = tripView(tripBox(trip.ways));
   }
   setView(home);
@@ -1075,6 +1099,8 @@ const NOT_BORDER = ['NAM', 'ZWE'];
 const ENCLAVE_BORDER = ['ESP', 'MAR'];
 // 海をはさんでいても、同じ国どうしなので飛べる。ここだけで大陸を行き来できる
 const FLIGHT = ['FRA', 'FRA_X'];
+// 飛べる間柄か。昔の世界では、同じ f(国、または本国と植民地)のピースどうし
+const canFly = (a, b) => a !== b && (isPair(FLIGHT, a, b) || (!!a.f && a.f === b.f));
 const isPair = (pair, a, b) => pair.includes(a.id) && pair.includes(b.id);
 const tripKey = (set) => `trip.${set.key}.${level}`;
 const tripTitle = () => `${G.trip.from.name}→${G.trip.to.name}`;
@@ -1082,8 +1108,7 @@ const tripTitle = () => `${G.trip.from.name}→${G.trip.to.name}`;
 // p から進める国
 function tripNext(pieces, p, enclave) {
   const next = p.n.map((k) => pieces[k]).filter((q) => !isPair(NOT_BORDER, p, q));
-  for (const pair of enclave ? [FLIGHT, ENCLAVE_BORDER] : [FLIGHT])
-    if (pair.includes(p.id)) next.push(...pieces.filter((q) => q !== p && pair.includes(q.id)));
+  next.push(...pieces.filter((q) => !next.includes(q) && (canFly(p, q) || (enclave && q !== p && isPair(ENCLAVE_BORDER, p, q)))));
   return next;
 }
 // from から各ピースまでに越える国境の数
@@ -1114,10 +1139,11 @@ function tripRefuse(p) {
   toast('まだ つながっていません');
   return true;
 }
-// フランスかフランス領ギアナに着いたら、もう片方へ飛べることを知らせる
+// 飛べる相手がいる国に着いたら知らせる
 function tripFlightNote(p) {
-  const other = FLIGHT.includes(p.id) && p !== G.trip.to && G.deck.find((q) => q !== p && !q.placed && FLIGHT.includes(q.id));
-  if (other) toast(`✈ ${other.name}へ 飛べる！`);
+  if (p === G.trip.to) return;
+  const to = G.deck.filter((q) => !q.placed && canFly(p, q) && !p.n.includes(q.k));
+  if (to.length) toast(to.length === 1 && !G.set.hist ? `✈ ${to[0].name}へ 飛べる！` : `✈ 離れた領土へ 飛べる！(${to.length}か所)`);
 }
 // 出発と目的を選ぶ。地域の地図では、地域の外(ロシアなど)を通ると近道になる組を除く
 function makeTrip(set, pieces, world) {
@@ -1171,7 +1197,7 @@ function tripMarks() {
 function drawRoute(path, cls) {
   const first = $('layer-trip').querySelector('.trip-mark');
   path.slice(1).forEach((p, i) => {
-    const [ax, ay] = path[i].c, [bx, by] = p.c, fly = isPair(FLIGHT, path[i], p);
+    const [ax, ay] = path[i].c, [bx, by] = p.c, fly = canFly(path[i], p) && !path[i].n.includes(p.k);
     // 飛ぶところは、上にふくらむ弧で描く
     const to = fly ? `Q${(ax + bx) / 2} ${Math.min(ay, by) - Math.abs(bx - ax) * 0.15} ${bx} ${by}` : `L${bx} ${by}`;
     const e = el('path', { d: `M${ax} ${ay}${to}`, class: `route ${cls}${fly ? ' fly' : ''}` });
@@ -1544,7 +1570,7 @@ async function share(btn, text) {
   setTimeout(() => { btn.textContent = '共有'; }, 1600);
 }
 function resultText() {
-  if (G.trip) return `ちずパズル「陸路の旅」(${LEVELS[level].name})\n${tripTitle()}\n${$('done-stats').textContent}`;
+  if (G.trip) return `ちずパズル「陸路の旅${G.set.hist ? ' ' + G.set.title : ''}」(${LEVELS[level].name})\n${tripTitle()}\n${$('done-stats').textContent}`;
   const mode = G.fx ? `・ドパガキモード${G.fx.attack ? ' 60秒アタック' : ''}` : '';
   return `ちずパズル「${G.set.title}」(${LEVELS[level].name}${mode})${$('done-head').textContent}\n${$('done-stats').textContent}`;
 }
