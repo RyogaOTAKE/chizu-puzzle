@@ -176,6 +176,7 @@
   #done .sub { font-size: 0.8rem; color: var(--muted); }
   #trivia { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
   #trivia .line { display: flex; align-items: center; justify-content: space-between; }
+  #trivia-next { flex: none; white-space: nowrap; }
   #trivia b { color: var(--accent); font-size: 0.9rem; }
   #trivia p { margin: 2px 0 0; min-height: 4.35em; font-size: 0.85rem; line-height: 1.45; }
   #done .row { display: flex; gap: 8px; margin-top: 8px; }
@@ -283,7 +284,7 @@
 <script>
 'use strict';
 const DATA_VER = 2;
-const TRIVIA_VER = 1;   // data/trivia.json を直したら上げる
+const TRIVIA_VER = 1;   // data/trivia.json か trivia_h.json を直したら上げる
 const SVGNS = 'http://www.w3.org/2000/svg';
 
 // ---------------------------------------------------------------- セット
@@ -514,7 +515,7 @@ async function startGame(set) {
         elapsed: 0, tick: null, finished: false, fx: null,
         hiddenAt: document.hidden ? Date.now() : null };
 
-  loadFile('trivia', TRIVIA_VER).catch(() => {});   // 終わったときにすぐ出せるよう、先に読んでおく
+  loadFile(triviaFile(set), TRIVIA_VER).catch(() => {});   // 終わったときにすぐ出せるよう、先に読んでおく
   $('home').hidden = true; $('play').hidden = false; $('done').hidden = true; $('tray-space').hidden = false; $('hint').hidden = false;
   $('play-title').textContent = !set.hist ? (trip ? '陸路の旅' : set.title) : set.title.split(' ')[0] + (trip ? 'の旅' : '');
   $('trip').hidden = !trip; $('play').classList.toggle('trip', !!trip); $('play').classList.toggle('hist', !!set.hist);
@@ -1020,24 +1021,28 @@ function finish() {
 }
 // ---------------------------------------------------------------- 豆知識
 // 出すのは、はめたピースだけ(時間切れのとき、残りの答えを明かさない)。ヒントを使ったものから先に出す
+// 昔の国は別ファイル({ja: 日本語名, t: 話})。離れた領土(id が「国: 地名」)は本国の話を共有する
+const triviaFile = (set) => set.hist ? 'trivia_h' : 'trivia';
+const triviaKey = (p) => p.id.split(': ')[0];
 async function startTrivia() {
   const game = G;
   $('trivia').hidden = true;
   let all;
-  try { all = await loadFile('trivia', TRIVIA_VER); } catch { return; }   // 読めなければ出さないだけ
+  try { all = await loadFile(triviaFile(game.set), TRIVIA_VER); } catch { return; }   // 読めなければ出さないだけ
   if (G !== game) return;
   game.trivia = all;
-  game.triviaOrder = shuffle(game.pieces.filter((p) => p.placed && all[p.id])).sort((a, b) => (b.hints > 0) - (a.hints > 0));
+  game.triviaOrder = shuffle(game.pieces.filter((p) => p.placed && all[triviaKey(p)])).sort((a, b) => (b.hints > 0) - (a.hints > 0))
+    .filter((p, i, a) => a.findIndex((q) => triviaKey(q) === triviaKey(p)) === i);
   game.triviaAt = 0;
   if (game.triviaOrder.length) showTrivia(game.triviaOrder[0]);
 }
 // 同じ場所では、続けて遊んでも順に別の話を出す(何本目まで出したかを端末に覚えておく)
 function showTrivia(p) {
-  const list = G.trivia && G.trivia[p.id];
-  if (!list) return;
-  const seen = store.get('trivia', {}), i = (seen[p.id] || 0) % list.length;
-  seen[p.id] = i + 1; store.set('trivia', seen);
-  $('trivia-name').textContent = p.name;
+  const key = triviaKey(p), item = G.trivia && G.trivia[key];
+  if (!item) return;
+  const list = item.t || item, seen = store.get('trivia', {}), i = (seen[key] || 0) % list.length;
+  seen[key] = i + 1; store.set('trivia', seen);
+  $('trivia-name').textContent = p.name + (item.ja ? `（${item.ja}）` : '');
   $('trivia-text').textContent = list[i];
   $('trivia').hidden = false;
 }
