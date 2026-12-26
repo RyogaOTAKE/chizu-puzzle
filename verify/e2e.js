@@ -23,18 +23,18 @@ const srv=createServer((q,r)=>{let f=q.url.split('?')[0];if(f=='/')f='/index.htm
   const play=async(n,hint)=>{await p.evaluate(([n,h])=>{const q=G.pieces.filter(x=>!x.placed);if(h)q[3].hints=1;for(const x of q.slice(0,n))place(x,true,0);return 0},[n,hint])};
   const vis=()=>p.isVisible('#trivia'),nm=()=>p.textContent('#trivia-name'),tx=()=>p.textContent('#trivia-text');
   const done=()=>p.waitForSelector('#done',{state:'visible'});
-  if(name.startsWith('trip')){   // 陸路の旅。trip=指で運ぶ操作つきの最短、trip-detour=余分な国・最難関・名前なし、trip-long=遠回り・むずかしい、trip-ask=出題の検査
+  if(name.startsWith('trip')){   // 陸路の旅。trip=指で運ぶ操作つきの最短、trip-detour=余分な国・最難関・名前なし、trip-long=遠回り・むずかしい、trip-fly=フランスから飛ぶ大陸間、trip-ask=出題の検査
    const go=async key=>{await p.evaluate(k=>startGame(GROUPS.flatMap(g=>g.sets).find(s=>s.key==k)),key)};
    const shot=async n=>{if(shots)await p.screenshot({path:`${shots}/${name}-${n}.png`})};
    if(name=='trip-ask'){for(const key of ['trip-world','trip-europe','trip-asia_west','trip-africa']){
      const r=await p.evaluate(async key=>{const set=GROUPS.flatMap(g=>g.sets).find(s=>s.key==key),err=[],seen=new Set();await startGame(set);const w=await loadFile('world');
-      const near=(a,b)=>a.n.includes(b.k)&&!(a.id+b.id=='NAMZWE'||a.id+b.id=='ZWENAM');let lo=99,hi=0,deck=99;
+      const fly=(a,b)=>a.id+b.id=='FRAFRA_X'||a.id+b.id=='FRA_XFRA',near=(a,b)=>fly(a,b)||a.n.includes(b.k)&&!(a.id+b.id=='NAMZWE'||a.id+b.id=='ZWENAM');let lo=99,hi=0,deck=99;
       for(let i=0;i<60;i++){const t=makeTrip(set,G.pieces,w);if(!t){err.push('出題なし');break}
        const n=t.best.length;lo=Math.min(lo,n);hi=Math.max(hi,n);deck=Math.min(deck,t.deck.length);seen.add(t.from.id+t.to.id);
        if(t.best[0]!=t.from||t.best.at(-1)!=t.to||!t.best.slice(1).every((q,j)=>near(t.best[j],q)))err.push('道すじ '+t.best.map(q=>q.id));
        if(n<set.trip[0]+1||n>set.trip[1]+1)err.push('長さ '+n);
        // 幅優先の結果を、別の方法(1歩ずつ広げる)で確かめる
-       let cur=new Set([t.from]),d=1;while(!cur.has(t.to)){const nx=new Set(cur);for(const a of cur)for(const k of a.n)if(near(a,G.pieces[k]))nx.add(G.pieces[k]);cur=nx;d++}
+       let cur=new Set([t.from]),d=1;while(!cur.has(t.to)){const nx=new Set(cur);for(const a of cur)for(const q of G.pieces)if(near(a,q))nx.add(q);cur=nx;d++}
        if(d!=n)err.push(`最短 ${d}≠${n}`);
        if(t.deck.length>TRIP_DECK||t.deck.includes(t.from)||t.deck.includes(t.to)||t.best.slice(1,-1).some(q=>!t.deck.includes(q)))err.push('置き場')}
       // 最短の道すじの国は、最初の表示のまま指が地図の中で届くこと
@@ -46,6 +46,7 @@ const srv=createServer((q,r)=>{let f=q.url.split('?')[0];if(f=='/')f='/index.htm
    if(long)await p.evaluate(()=>{level='hard'});
    if(detour)await p.evaluate(()=>{level='oni';showNames=false});
    await p.click('.set-btn:has-text("か国の旅")');await p.waitForFunction(()=>G&&G.trip);
+   if(name=='trip-fly')ok(await p.evaluate(async()=>{for(let i=0;i<150;i++){const b=G.trip.best.map(q=>q.id),f=b.indexOf('FRA'),x=b.indexOf('FRA_X');if(f>0&&x>0&&f<b.length-1&&x<b.length-1)return true;await startGame(G.set)}return false}),'大陸間の問題が出る');
    ok(await p.isVisible('#trip')&&!await p.isVisible('#hud'),'問題が出る '+await p.textContent('#trip'));
    ok(await p.evaluate(()=>{const b=$('trip').getBoundingClientRect().bottom,w=svg.getBoundingClientRect();return [...document.querySelectorAll('.trip-dot')].every(e=>{const r=e.getBoundingClientRect();return r.top>=b&&r.bottom<=w.bottom&&r.left>=0&&r.right<=360})}),'出発と目的が見える');
    await shot('start');
@@ -76,8 +77,10 @@ const srv=createServer((q,r)=>{let f=q.url.split('?')[0];if(f=='/')f='/index.htm
     ok(await p.evaluate(()=>{const q=G.trip.best[2],l=level;level='oni';q.rot=315;putLoose(q,0,0);tapLoose(q);level=l;return !q.placed&&!q.loose}),'回して向きが合っても置けない');
     for(let i=1;i<n-1;i++){await carry(i);
      if(i==2)await shot('mid');
+     if(name=='trip-fly'&&await p.evaluate(i=>FLIGHT.includes(G.trip.best[i].id)&&FLIGHT.includes(G.trip.best[i+1].id),i)){ok((await p.textContent('#toast')).includes('飛べる'),'飛べると知らせる '+await p.textContent('#toast'));await shot('note')}
      ok(await p.evaluate(i=>G.trip.best[i].placed,i),`${i}枚目がはまる`)}
     await done();await p.waitForTimeout(1600);await shot('done');
+    if(name=='trip-fly')ok(await p.locator('.route.fly').count()==1,'飛ぶ道が弧で出る');
     ok((await p.textContent('#done-best')).includes('最短')&&!await p.isVisible('#done-route'),'最短で到着 '+await p.textContent('#done-stats'));
    }
    const m=await p.locator('#layer-trip').boundingBox(),d=await p.locator('#done .panel').boundingBox();ok(m.y+m.height<=d.y+1&&m.y>=46&&d.x>=0,`道すじがパネルの上に収まる ${Math.round(m.y+m.height)}/${Math.round(d.y)}`);

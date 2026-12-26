@@ -118,6 +118,7 @@
   .trip-dot.goal { fill: var(--bad); }
   .route { fill: none; stroke: var(--accent); stroke-width: 4; stroke-linecap: round; animation: leg .3s ease-out both; }
   .route.best { stroke: var(--bad); stroke-width: 2.5; stroke-dasharray: 2 6; }
+  .route.fly { stroke-dasharray: 10 7; }
   @keyframes leg { from { opacity: 0 } to { opacity: 1 } }
   .missed { fill: rgba(209, 73, 91, 0.12); stroke: var(--bad); stroke-width: 1; }
   #done-best { display: inline-block; }
@@ -305,7 +306,7 @@ const GROUPS = [
     { key: 'oceania', file: 'oceania', title: 'オセアニア' },
   ]},
   // trip = 出発から目的まで、国境をいくつ越える問題を出すか(国の数は+1)
-  { title: '陸路の旅', help: '出発の国から目的の国まで、出発の隣から順に国をつなぎます。海はわたれません。できるだけ少ない国で着こう。', sets: [
+  { title: '陸路の旅', help: '出発の国から目的の国まで、出発の隣から順に国をつなぎます。海はわたれませんが、フランスとフランス領ギアナの間だけは飛べます。できるだけ少ない国で着こう。', sets: [
     { key: 'trip-world', file: 'world', title: '世界全体', wide: true, trip: [5, 9] },
     { key: 'trip-europe', file: 'europe', title: 'ヨーロッパ', trip: [3, 6] },
     { key: 'trip-asia_west', file: 'asia_west', title: '南・中央・西アジア', trip: [3, 6] },
@@ -503,7 +504,7 @@ async function startGame(set) {
   setView(home);
   if (!trip) setView(startView(home));
   drawBoard();
-  if (trip) { tripMarks(); for (const p of [trip.from, trip.to]) { p.rot = 0; place(p, false); } }
+  if (trip) { tripMarks(); for (const p of [trip.from, trip.to]) { p.rot = 0; place(p, false); } tripFlightNote(trip.from); }
   // むずかしい・最難関: 候補から選んだ1枚を最初から置いておき、そこから隣をつないでいく
   if (isBlind() && !trip) {
     const anchor = pickStart(set, pieces, order[0]);
@@ -933,6 +934,7 @@ function place(p, byUser, off = 0) {
     flashLabel(p, 1200);
     const miss = store.get('miss', {});
     if (p.hints) { miss[p.id] = (miss[p.id] || 0) + p.hints; store.set('miss', miss); }
+    if (G.trip) tripFlightNote(p);
     if (G.fx) fxPlaced(p, off);
     if (G.trip ? tripPath(G.pieces, G.trip.from, G.trip.to, (q) => q.placed) : G.placedCount === G.pieces.length) finish();
   }
@@ -1071,17 +1073,24 @@ const TRIP_WAYS_MAX = 18;   // 最短の道すじに入る国が多すぎる問�
 const NOT_BORDER = ['NAM', 'ZWE'];
 // 飛び地(セウタ・メリリャ)では接しているが、この地図では海をはさむ。これで最短が変わる問題は出さない
 const ENCLAVE_BORDER = ['ESP', 'MAR'];
+// 海をはさんでいても、同じ国どうしなので飛べる。ここだけで大陸を行き来できる
+const FLIGHT = ['FRA', 'FRA_X'];
 const isPair = (pair, a, b) => pair.includes(a.id) && pair.includes(b.id);
 const tripKey = (set) => `trip.${set.key}.${level}`;
 const tripTitle = () => `${G.trip.from.name}→${G.trip.to.name}`;
 
+// p から進める国
+function tripNext(pieces, p, enclave) {
+  const next = p.n.map((k) => pieces[k]).filter((q) => !isPair(NOT_BORDER, p, q));
+  for (const pair of enclave ? [FLIGHT, ENCLAVE_BORDER] : [FLIGHT])
+    if (pair.includes(p.id)) next.push(...pieces.filter((q) => q !== p && pair.includes(q.id)));
+  return next;
+}
 // from から各ピースまでに越える国境の数
 function tripDist(pieces, from, { ok = () => true, enclave = false } = {}) {
   const dist = new Map([[from, 0]]), queue = [from];
   for (const p of queue) {
-    const next = p.n.map((k) => pieces[k]).filter((q) => !isPair(NOT_BORDER, p, q));
-    if (enclave && ENCLAVE_BORDER.includes(p.id)) next.push(...pieces.filter((q) => q !== p && isPair(ENCLAVE_BORDER, p, q)));
-    for (const q of next) if (!dist.has(q) && ok(q)) { dist.set(q, dist.get(p) + 1); queue.push(q); }
+    for (const q of tripNext(pieces, p, enclave)) if (!dist.has(q) && ok(q)) { dist.set(q, dist.get(p) + 1); queue.push(q); }
   }
   return dist;
 }
@@ -1092,7 +1101,7 @@ function tripPath(pieces, from, to, ok) {
   const path = [from];
   while (path.at(-1) !== to) {
     const p = path.at(-1);
-    path.push(shuffle(p.n.map((k) => pieces[k])).find((q) => dist.get(q) === dist.get(p) - 1 && !isPair(NOT_BORDER, p, q)));
+    path.push(shuffle(tripNext(pieces, p)).find((q) => dist.get(q) === dist.get(p) - 1));
   }
   return path;
 }
@@ -1100,10 +1109,15 @@ function tripPath(pieces, from, to, ok) {
 function tripRefuse(p) {
   if (!G.trip) return false;
   const reached = [...tripDist(G.pieces, G.trip.from, { ok: (q) => q.placed && q !== G.trip.to }).keys()];
-  if (reached.some((q) => q.n.includes(p.k) && !isPair(NOT_BORDER, p, q))) return false;
+  if (reached.some((q) => tripNext(G.pieces, q).includes(p))) return false;
   backToTray(p); peekTray(false);
   toast('まだ つながっていません');
   return true;
+}
+// フランスかフランス領ギアナに着いたら、もう片方へ飛べることを知らせる
+function tripFlightNote(p) {
+  const other = FLIGHT.includes(p.id) && p !== G.trip.to && G.deck.find((q) => q !== p && !q.placed && FLIGHT.includes(q.id));
+  if (other) toast(`✈ ${other.name}へ 飛べる！`);
 }
 // 出発と目的を選ぶ。地域の地図では、地域の外(ロシアなど)を通ると近道になる組を除く
 function makeTrip(set, pieces, world) {
@@ -1157,7 +1171,10 @@ function tripMarks() {
 function drawRoute(path, cls) {
   const first = $('layer-trip').querySelector('.trip-mark');
   path.slice(1).forEach((p, i) => {
-    const e = el('path', { d: `M${path[i].c.join(' ')}L${p.c.join(' ')}`, class: 'route ' + cls });
+    const [ax, ay] = path[i].c, [bx, by] = p.c, fly = isPair(FLIGHT, path[i], p);
+    // 飛ぶところは、上にふくらむ弧で描く
+    const to = fly ? `Q${(ax + bx) / 2} ${Math.min(ay, by) - Math.abs(bx - ax) * 0.15} ${bx} ${by}` : `L${bx} ${by}`;
+    const e = el('path', { d: `M${ax} ${ay}${to}`, class: `route ${cls}${fly ? ' fly' : ''}` });
     e.style.animationDelay = `${i * 120}ms`;
     $('layer-trip').insertBefore(e, first);   // 出発と目的の印より下に描く
   });
